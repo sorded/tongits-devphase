@@ -57,10 +57,10 @@ export const OPP_HAND: Record<Rel, { x: number; y: number }> = {
 export const STOCK = { x: 722, y: 378 };
 export const DISCARD = { x: 878, y: 378 };
 const PILE_SCALE = 0.82;
-const MELD_SCALE = 0.62;
-const MELD_STEP = 24;
-const MELD_GAP = 22;
-const MELD_ROW_H = 106;
+const MELD_SCALE = 0.8;
+const MELD_STEP = 31;
+const MELD_GAP = 26;
+const MELD_ROW_H = 120;
 
 const pose = (x: number, y: number, rot = 0, scale = 1, z = 0): Pose => ({ x, y, rot, scale, z });
 
@@ -86,8 +86,9 @@ export function layoutMelds(melds: ExposedMeld[], bottom: number): MeldBox[] {
     if (mine.length === 0) continue;
 
     if (rel === 0) {
-      // Centered rows above your hand, wrapping upward.
-      const maxW = 980;
+      // Centered rows above your hand (and its tool bar), wrapping upward.
+      const maxW = 1100;
+      const rowY = 530;
       const rows: ExposedMeld[][] = [[]];
       let rowW = 0;
       for (const m of mine) {
@@ -103,7 +104,7 @@ export function layoutMelds(melds: ExposedMeld[], bottom: number): MeldBox[] {
         const total = row.reduce((s, m) => s + meldW(m), 0) + MELD_GAP * (row.length - 1);
         let x = 800 - total / 2;
         for (const m of row) {
-          out.push({ meld: m, x, y: 590 - h / 2 - r * MELD_ROW_H, w: meldW(m), h });
+          out.push({ meld: m, x, y: rowY - h / 2 - r * MELD_ROW_H, w: meldW(m), h });
           x += meldW(m) + MELD_GAP;
         }
       });
@@ -126,13 +127,17 @@ export function layoutMelds(melds: ExposedMeld[], bottom: number): MeldBox[] {
   return out;
 }
 
-export const HAND_Y = 792;
+/** Cards in your hand are drawn bigger than everywhere else on the table. */
+export const HAND_SCALE = 1.25;
+export const HAND_Y = 784;
+/** Top of the band your hand (and its group trays) occupies; drops above it land on the felt. */
+export const HAND_TOP = HAND_Y - (CARD_H * HAND_SCALE) / 2 - 40;
 /** Card-to-card spacing inside a group (tight, so it reads as one unit)… */
-const GROUP_STEP = 30;
+const GROUP_STEP = 38;
 /** …between loose cards… */
-const LOOSE_STEP = 60;
+const LOOSE_STEP = 75;
 /** …and between the last card of one segment and the first of the next (leaves a visible gap). */
-const SEGMENT_GAP = 112;
+const SEGMENT_GAP = 140;
 /** Widest the hand may get (centre of first card to centre of last). */
 const MAX_SPAN = 800;
 
@@ -166,8 +171,8 @@ export function handSlots(groups: Card[][], loose: Card[]): { x: Map<Card, numbe
     .filter((g) => g.length > 0)
     .map((cards) => ({
       cards,
-      x0: x.get(cards[0]!)! - CARD_W / 2,
-      x1: x.get(cards.at(-1)!)! + CARD_W / 2,
+      x0: x.get(cards[0]!)! - (CARD_W * HAND_SCALE) / 2,
+      x1: x.get(cards.at(-1)!)! + (CARD_W * HAND_SCALE) / 2,
     }));
   return { x, order: raw.map((r) => r.card), trays };
 }
@@ -257,8 +262,10 @@ export function layoutTable(inp: LayoutInput): { sprites: Sprite[]; melds: MeldB
     const rel = relOf(p.seat, bottom);
     if (rel === 0 && view.you !== null) continue;
     const a = OPP_HAND[rel];
-    const scale = rel === 0 ? 0.75 : 0.5;
-    const step = rel === 0 ? 34 : 11;
+    // Opponents' backs are spread wide enough that each one can be counted by eye.
+    const scale = rel === 0 ? 0.75 : 0.55;
+    const step = rel === 0 ? 34 : 15;
+    const tilt = rel === 0 ? 1.6 : 0.7;
     const mid = (p.handCount - 1) / 2;
     for (let i = 0; i < p.handCount; i++) {
       sprites.push({
@@ -266,7 +273,7 @@ export function layoutTable(inp: LayoutInput): { sprites: Sprite[]; melds: MeldB
         card: null,
         faceUp: false,
         zone: 'opp',
-        pose: pose(a.x + (i - mid) * step, a.y + Math.abs(i - mid) * 0.6, (i - mid) * 1.6, scale, 300 + i),
+        pose: pose(a.x + (i - mid) * step, a.y + Math.abs(i - mid) * 0.4, (i - mid) * tilt, scale, 300 + i),
         spawn: { pose: stockPose, faceUp: false, delay: dealing ? i * 45 + rel * 15 : 0 },
       });
     }
@@ -276,13 +283,13 @@ export function layoutTable(inp: LayoutInput): { sprites: Sprite[]; melds: MeldB
   const slots = handSlots(handGroups, handLoose);
   slots.order.forEach((card, i) => {
     const off = (slots.x.get(card)! - HAND_X) / LOOSE_STEP;
-    const lift = selected.has(card) ? 34 : 0;
+    const lift = selected.has(card) ? 42 : 0;
     sprites.push({
       key: k(`c${card}`),
       card,
       faceUp: true,
       zone: 'hand',
-      pose: pose(slots.x.get(card)!, HAND_Y + off * off * 0.55 - lift, off * 1.3, 1, 500 + i),
+      pose: pose(slots.x.get(card)!, HAND_Y + off * off * 0.55 - lift, off * 1.3, HAND_SCALE, 500 + i),
       spawn: { pose: stockPose, faceUp: false, delay: dealing ? i * 45 : 0 },
     });
   });

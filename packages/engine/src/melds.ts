@@ -66,6 +66,17 @@ export function findAllMelds(hand: readonly Card[]): Card[][] {
   return out;
 }
 
+/**
+ * A special set: four of a kind, or a same-suit run of 5+ cards (ace low, so
+ * 10-J-Q-K-A doesn't count). Held in hand, it keeps you from being burned.
+ */
+export function hasSpecialSet(hand: readonly Card[]): boolean {
+  return findAllMelds(hand).some((m) => {
+    const kind = classifyMeld(m);
+    return (kind === 'set' && m.length === 4) || (kind === 'run' && m.length >= 5);
+  });
+}
+
 export interface MeldPartition {
   melds: Card[][];
   deadwood: Card[];

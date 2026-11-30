@@ -8,6 +8,7 @@ import {
   canGoOut,
   classifyMeld,
   findAllMelds,
+  handPoints,
   orderMeld,
   sortCards,
 } from '@cardhub/engine';
@@ -21,19 +22,33 @@ import {
   CARD_W,
   DISCARD,
   H,
+  type HandTray,
   type MeldBox,
   PLATE,
   type Rel,
   STOCK,
   type Pose,
   type Sprite,
+  HAND_SCALE,
+  HAND_TOP,
+  HAND_X,
   HAND_Y,
   W,
   handSlots,
+  layoutMelds,
   layoutTable,
-  looseSlotAt,
   relOf,
 } from './layout';
+import {
+  MIN_GROUP,
+  type SortMode,
+  dropPlan,
+  isMeld,
+  joinPlan,
+  liveOnly,
+  regroup,
+  sortedGroups,
+} from './groups';
 
 export const EMOTE_TEXT: Record<Emote, string> = {
   nice: 'Nice one!',
@@ -107,38 +122,15 @@ function bestPickup(hand: Card[], top: Card): Card[] | null {
   return best?.with ?? null;
 }
 
-/**
- * Keep the groups that are still valid melds of cards you hold, then group
- * any new melds found among the remaining loose cards.
- */
-function regroup(base: Card[][], hand: Card[]): Card[][] {
-  const live = base.map((g) => g.filter((c) => hand.includes(c))).filter((g) => classifyMeld(g) !== null);
-  const taken = new Set(live.flat());
-  const fresh = bestPartition(hand.filter((c) => !taken.has(c))).melds.map((m) => orderMeld(m));
-  return [...live, ...fresh];
-}
+/** What a drag would do if released here. */
+type DropTarget =
+  | { kind: 'discard'; ok: boolean }
+  | { kind: 'sapaw'; box: MeldBox; ok: boolean }
+  | { kind: 'group'; tray: HandTray }
+  | { kind: 'meld'; ok: boolean }
+  | { kind: 'hand' }
+  | { kind: 'none' };
 
-/** Move one card to a new slot in the hand order. */
-function moveTo(order: Card[], card: Card, slot: number): Card[] {
-  const rest = order.filter((c) => c !== card);
-  rest.splice(slot, 0, card);
-  return rest;
-}
-
-/**
- * Where a dragged card ends up: it leaves any group it was in (a group that
- * stops being a meld breaks up into loose cards) and lands in the loose slot
- * nearest to `x`.
- */
-function dropPlan(card: Card, x: number, groupsIn: Card[][], looseIn: Card[]) {
-  const trimmed = groupsIn.map((g) => g.filter((c) => c !== card)).filter((g) => g.length > 0);
-  const kept = trimmed.filter((g) => classifyMeld(g) !== null);
-  const freed = trimmed.filter((g) => classifyMeld(g) === null).flat();
-  const list = [...freed, ...looseIn.filter((c) => c !== card), card];
-  return { groups: kept, loose: moveTo(list, card, looseSlotAt(x, kept, list)) };
-}
-
-type SortMode = 'rank' | 'suit';
 const SORT_LABEL: Record<SortMode, string> = { rank: 'A→K', suit: 'Suits' };
 
 // ───────────────────────────── sprite ─────────────────────────────
@@ -203,12 +195,18 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
     localStorage.getItem('ch_sort') === 'suit' ? 'suit' : 'rank',
   );
   const [order, setOrder] = useState<Card[]>(() => sortCards(hand, sortMode));
-  const [drag, setDrag] = useState<{ card: Card; dx: number; dy: number } | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ cards: Card[]; lead: Card; dx: number; dy: number; target: DropTarget } | null>(
+    null,
+  );
   const justDragged = useRef(false);
   const [selected, setSelected] = useState<Set<Card>>(new Set());
   const [autoGroup, setAutoGroup] = useStoredBool('ch_autogroup', true);
+  const [autoSort, setAutoSort] = useStoredBool('ch_autosort', true);
   const [groups, setGroups] = useState<Card[][]>(() => (autoGroup ? regroup([], hand) : []));
   const [callout, setCallout] = useState<{ id: number; text: string; tone: string } | null>(null);
+  const [turnBanner, setTurnBanner] = useState<{ id: number; text: string; fight: boolean } | null>(null);
+  const wasWaiting = useRef(false);
   const [showResult, setShowResult] = useState(false);
   const [emoteOpen, setEmoteOpen] = useState(false);
   const [pileOpen, setPileOpen] = useState(false);
@@ -221,12 +219,11 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
   }, [order, hand]);
   const sel = useMemo(() => new Set([...selected].filter((c) => hand.includes(c))), [selected, hand]);
   const selList = handOrder.filter((c) => sel.has(c));
-  // Groups only keep cards you still hold, and dissolve once they stop being a meld.
-  const liveGroups = useMemo(
-    () => groups.map((g) => g.filter((c) => hand.includes(c))).filter((g) => classifyMeld(g) !== null),
-    [groups, hand],
-  );
+  // Groups only keep cards you still hold, and dissolve once they get too small.
+  const liveGroups = useMemo(() => liveOnly(groups, hand), [groups, hand]);
   const grouped = useMemo(() => new Set(liveGroups.flat()), [liveGroups]);
+  // Cards in a group that is a real meld move as one unit; other groups are just for organising.
+  const meldGrouped = useMemo(() => new Set(liveGroups.filter(isMeld).flat()), [liveGroups]);
   const loose = handOrder.filter((c) => !grouped.has(c));
 
   // ── react to each server update: sounds, callouts, deal resets ──
@@ -246,12 +243,19 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
       setGroups(autoGroup ? regroup([], hand) : []);
       setSelected(new Set());
       setShowResult(false);
-    } else if (
-      autoGroup &&
-      batch.events.some((e) => (e.type === 'drawStock' || e.type === 'pickDiscard') && e.seat === you)
-    ) {
-      // New card in hand: it may complete a meld.
-      setGroups((g) => regroup(g, hand));
+    } else {
+      const drew = batch.events.some((e) => e.type === 'drawStock' && e.seat === you);
+      const took = batch.events.some((e) => e.type === 'pickDiscard' && e.seat === you);
+      if (drew || took) {
+        // New card in hand: it may complete or extend a meld.
+        let next = liveOnly(groups, hand);
+        if (autoGroup) next = regroup(next, hand);
+        if (drew && autoSort) {
+          next = sortedGroups(next, hand, sortMode);
+          setOrder(sortCards(hand, sortMode));
+        }
+        setGroups(next);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [batch.id]);
@@ -324,9 +328,28 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
   const playPhase = myTurn && view.phase === 'play';
   const fightPending = view.phase === 'fight' ? view.fight!.pending[0] : undefined;
   const myFight = you !== null && fightPending === you;
+  // The game is waiting on you: banner when it starts, glow for as long as it lasts.
+  const waitingOnMe = myTurn || myFight;
+  useEffect(() => {
+    if (waitingOnMe && !wasWaiting.current) {
+      setTurnBanner({ id: Date.now(), text: myFight ? 'Fight or fold?' : 'Your turn', fight: myFight });
+    }
+    wasWaiting.current = waitingOnMe;
+  }, [waitingOnMe, myFight]);
+  useEffect(() => {
+    if (!turnBanner) return;
+    const t = setTimeout(() => setTurnBanner((b) => (b?.id === turnBanner.id ? null : b)), 1500);
+    return () => clearTimeout(t);
+  }, [turnBanner]);
   const canCallDraw = drawPhase && !!me?.exposed && !me.fightBlocked;
   const top = view.discard.at(-1);
   const pickup = drawPhase && top !== undefined ? bestPickup(hand, top) : null;
+  // Every card in your hand that could make a meld with the discard lights up.
+  const pickable = useMemo(() => {
+    if (!drawPhase || top === undefined) return new Set<Card>();
+    const withTop = findAllMelds([...hand, top]).filter((m) => m.includes(top));
+    return new Set(withTop.flat().filter((c) => c !== top));
+  }, [drawPhase, top, hand]);
   const selMeld = selList.length >= 3 ? classifyMeld(selList) : null;
   const layOffTargets = playPhase && selList.length > 0 ? view.melds.filter((m) => canLayOff(m.cards, selList)) : [];
   const partition = useMemo(() => (hand.length ? bestPartition(hand) : null), [hand]);
@@ -386,9 +409,11 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
     sendMove({ type: 'tongits' });
     clearSel();
   };
+  const canGroup = selList.length >= MIN_GROUP;
   const groupSelected = () => {
-    if (!selMeld) return;
-    setGroups((g) => [...g.map((x) => x.filter((c) => !sel.has(c))), orderMeld(selList)]);
+    if (!canGroup) return;
+    const group = selMeld ? orderMeld(selList) : sortCards(selList, sortMode);
+    setGroups((g) => [...liveOnly(g.map((x) => x.filter((c) => !sel.has(c))), hand), group]);
     clearSel();
   };
   const ungroup = (cards: Card[]) => {
@@ -409,41 +434,113 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
     setAutoGroup(next);
     setGroups(next ? regroup(groups, hand) : []);
   };
+  const toggleAutoSort = () => setAutoSort(!autoSort);
+  /** Sort always tucks cards into groups they fit, whether or not auto-group is on. */
   const sortNext = () => {
     const next: SortMode = sortMode === 'rank' ? 'suit' : 'rank';
+    setGroups(sortedGroups(groups, hand, next));
     setOrder(sortCards(hand, next));
     setSortMode(next);
     localStorage.setItem('ch_sort', next);
   };
 
-  // ── drag to reorder your hand ──
+  // ── drag and drop: reorder, group, discard, lay off, or meld ──
+  /** What dropping these cards at this stage point would do. */
+  const dropTargetAt = (px: number, py: number, cards: Card[], trays: HandTray[]): DropTarget => {
+    if (Math.abs(px - DISCARD.x) < 70 && Math.abs(py - DISCARD.y) < 85) {
+      return { kind: 'discard', ok: playPhase && cards.length === 1 && !blocked.has(cards[0]!) };
+    }
+    if (Math.abs(px - STOCK.x) < 70 && Math.abs(py - STOCK.y) < 85) return { kind: 'none' };
+    const pad = 14;
+    const box = layoutMelds(view.melds, bottom).find(
+      (b) => px >= b.x - pad && px <= b.x + b.w + pad && py >= b.y - pad && py <= b.y + b.h + pad,
+    );
+    if (box) return { kind: 'sapaw', box, ok: playPhase && canLayOff(box.meld.cards, cards) };
+    if (py >= HAND_TOP) {
+      const tray = trays.find((t) => px >= t.x0 - 10 && px <= t.x1 + 10 && !cards.every((c) => t.cards.includes(c)));
+      return tray ? { kind: 'group', tray } : { kind: 'hand' };
+    }
+    if (py < 0 || py > H || px < 0 || px > W) return { kind: 'none' };
+    return { kind: 'meld', ok: playPhase && isMeld(cards) };
+  };
+  const notYet = () => {
+    sfx.error();
+    toast(drawPhase ? 'Draw a card first.' : 'Wait for your turn.', 'error');
+  };
+
   const startDrag = (card: Card, e: React.PointerEvent) => {
-    // Dragging a grouped card pulls it out of its group.
     if (e.button !== 0 || you === null) return;
+    // Dragging one of several selected cards carries the whole selection.
+    const cards = sel.has(card) && sel.size > 1 ? selList : [card];
     const x0 = e.clientX;
     const y0 = e.clientY;
     const startGroups = liveGroups;
     const startLoose = loose;
+    const startTrays = handSlots(startGroups, startLoose).trays;
     let moved = false;
     const delta = (ev: PointerEvent) => ({ dx: (ev.clientX - x0) / scale, dy: (ev.clientY - y0) / scale });
+    const targetOf = (ev: PointerEvent): DropTarget => {
+      const r = stageRef.current?.getBoundingClientRect();
+      if (!r) return { kind: 'hand' };
+      return dropTargetAt((ev.clientX - r.left) / scale, (ev.clientY - r.top) / scale, cards, startTrays);
+    };
     const onMove = (ev: PointerEvent) => {
       const d = delta(ev);
       if (!moved && Math.hypot(d.dx, d.dy) < 6) return;
       moved = true;
-      setDrag({ card, ...d });
+      setDrag({ cards, lead: card, ...d, target: targetOf(ev) });
     };
     const onUp = (ev: PointerEvent) => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       setDrag(null);
       if (!moved) return;
-      const x = handSlots(startGroups, startLoose).x.get(card)! + delta(ev).dx;
-      const plan = dropPlan(card, x, startGroups, startLoose);
-      setGroups((g) => g.map((grp) => grp.filter((c) => c !== card)));
-      setOrder([...plan.groups.flat(), ...plan.loose]);
       // Swallow the click that the browser fires right after a drag.
       justDragged.current = true;
       setTimeout(() => (justDragged.current = false), 0);
+
+      const t = targetOf(ev);
+      switch (t.kind) {
+        case 'hand': {
+          const x = handSlots(startGroups, startLoose).x.get(card)! + delta(ev).dx;
+          const plan = dropPlan(cards, x, startGroups, startLoose);
+          setGroups(plan.groups);
+          setOrder([...plan.groups.flat(), ...plan.loose]);
+          return;
+        }
+        case 'group': {
+          const plan = joinPlan(cards, t.tray.cards, startGroups, startLoose);
+          setGroups(plan.groups);
+          setOrder([...plan.groups.flat(), ...plan.loose]);
+          return clearSel();
+        }
+        case 'discard':
+          if (!playPhase) return notYet();
+          if (cards.length !== 1) {
+            sfx.error();
+            return toast('Drag a single card to discard it.', 'error');
+          }
+          return discard(cards[0]);
+        case 'sapaw':
+          if (!playPhase) return notYet();
+          if (!t.ok) {
+            sfx.error();
+            return toast('Those cards don’t fit that meld.', 'error');
+          }
+          sendMove({ type: 'sapaw', meldId: t.box.meld.id, cards });
+          return clearSel();
+        case 'meld':
+          if (!playPhase) return notYet();
+          if (!t.ok) {
+            sfx.error();
+            return toast(
+              cards.length < 3 ? 'A meld needs at least 3 cards. Select them, then drag.' : 'Those cards aren’t a meld.',
+              'error',
+            );
+          }
+          sendMove({ type: 'meld', cards });
+          return clearSel();
+      }
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -475,14 +572,32 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
   // While dragging, the other cards slide aside to show where it will land.
   let shownGroups = liveGroups;
   let shownLoose = loose;
-  let dragPose: Pose | null = null;
-  if (drag && hand.includes(drag.card)) {
-    const x = handSlots(liveGroups, loose).x.get(drag.card)! + drag.dx;
-    const plan = dropPlan(drag.card, x, liveGroups, loose);
-    shownGroups = plan.groups;
-    shownLoose = plan.loose;
-    dragPose = { x, y: HAND_Y - 20 + drag.dy, rot: 0, scale: 1.06, z: 980 };
+  const dragPoses = new Map<Card, Pose>();
+  const dragging = drag !== null && drag.cards.every((c) => hand.includes(c));
+  if (drag && dragging) {
+    const x = handSlots(liveGroups, loose).x.get(drag.lead)! + drag.dx;
+    const plan =
+      drag.target.kind === 'hand'
+        ? dropPlan(drag.cards, x, liveGroups, loose)
+        : drag.target.kind === 'group'
+          ? joinPlan(drag.cards, drag.target.tray.cards, liveGroups, loose)
+          : null;
+    if (plan) {
+      shownGroups = plan.groups;
+      shownLoose = plan.loose;
+    }
+    const li = drag.cards.indexOf(drag.lead);
+    drag.cards.forEach((c, i) =>
+      dragPoses.set(c, {
+        x: x + (i - li) * 34,
+        y: HAND_Y - 20 + drag.dy,
+        rot: (i - li) * 2,
+        scale: 1.06 * HAND_SCALE,
+        z: 980 + i,
+      }),
+    );
   }
+  const dragOk = (t: DropTarget) => ('ok' in t ? t.ok : true);
   const layout = layoutTable({
     view,
     round: room.round,
@@ -493,8 +608,11 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
     dealing,
   });
   const melds = layout.melds;
-  const sprites = dragPose
-    ? layout.sprites.map((sp) => (sp.zone === 'hand' && sp.card === drag!.card ? { ...sp, pose: dragPose! } : sp))
+  const sprites = dragPoses.size
+    ? layout.sprites.map((sp) => {
+        const p = sp.zone === 'hand' && sp.card !== null ? dragPoses.get(sp.card) : undefined;
+        return p ? { ...sp, pose: p } : sp;
+      })
     : layout.sprites;
 
   const deadlineActive = room.deadline !== null && room.status === 'playing';
@@ -505,12 +623,13 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
 
   return (
     <div className="stage-wrap" ref={stageWrap} onClick={() => setEmoteOpen(false)}>
-      <div className="stage" style={{ transform: `translate(-50%, -50%) scale(${scale})` }}>
+      <div className="stage" ref={stageRef} style={{ transform: `translate(-50%, -50%) scale(${scale})` }}>
         <div className="felt">
           <div className="felt-logo">
             <span>Tongits</span>
           </div>
         </div>
+        {you !== null && waitingOnMe && <div className={`turn-glow ${myFight ? 'fight' : ''}`} aria-hidden="true" />}
         <div className="pile-label stock-label" style={{ left: STOCK.x, top: STOCK.y + 70 }}>
           Stock · {view.stockCount}
         </div>
@@ -541,9 +660,10 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
             const cls = [
               'mine',
               sel.has(s.card!) ? 'selected' : '',
-              grouped.has(s.card!) ? 'grouped' : '',
-              blocked.has(s.card!) && !grouped.has(s.card!) ? 'blocked' : '',
-              drag?.card === s.card ? 'dragging' : '',
+              meldGrouped.has(s.card!) ? 'grouped' : '',
+              blocked.has(s.card!) && !meldGrouped.has(s.card!) ? 'blocked' : '',
+              pickable.has(s.card!) ? 'pickable' : '',
+              dragPoses.has(s.card!) ? 'dragging' : '',
             ].join(' ');
             return (
               <SpriteView
@@ -551,11 +671,12 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
                 s={s}
                 className={cls}
                 onClick={() => {
+                  // A meld group is picked up whole; cards in your other groups are picked one by one.
                   const g = groupOf(s.card!);
-                  if (g) toggleGroup(g);
+                  if (g && isMeld(g)) toggleGroup(g);
                   else toggle(s.card!);
                 }}
-                onDoubleClick={() => !grouped.has(s.card!) && discard(s.card!)}
+                onDoubleClick={() => !meldGrouped.has(s.card!) && discard(s.card!)}
                 onPointerDown={(e) => startDrag(s.card!, e)}
               />
             );
@@ -573,28 +694,61 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
           return <SpriteView key={s.key} s={s} />;
         })}
 
-        {/* your meld groups: a tray behind each cluster; click any card to pick up the group */}
+        {/* your groups: a tray behind each cluster; click a meld group's card to pick up the whole group */}
         {you !== null &&
-          layout.trays.map((t) => (
-            <div
-              key={t.cards.join('-')}
-              className={`group-tray ${t.cards.every((c) => sel.has(c)) ? 'picked' : ''}`}
-              style={{ left: t.x0 - 10, top: HAND_Y - CARD_H / 2 - 36, width: t.x1 - t.x0 + 20, height: CARD_H + 48 }}
-            >
-              <span className="tray-label">{classifyMeld(t.cards) === 'run' ? 'Run' : 'Set'} · 0 pts</span>
-              <button className="tray-x" onClick={() => ungroup(t.cards)} aria-label="Ungroup" title="Ungroup">
-                ✕
-              </button>
-            </div>
-          ))}
+          layout.trays.map((t) => {
+            const kind = classifyMeld(t.cards);
+            const dropHere =
+              drag?.target.kind === 'group' && drag.cards.every((c) => t.cards.includes(c)) ? 'drop-ok' : '';
+            return (
+              <div
+                key={t.cards.join('-')}
+                className={`group-tray ${kind ? '' : 'loose'} ${kind && t.cards.every((c) => sel.has(c)) ? 'picked' : ''} ${dropHere}`}
+                style={{
+                  left: t.x0 - 10,
+                  top: HAND_Y - (CARD_H * HAND_SCALE) / 2 - 36,
+                  width: t.x1 - t.x0 + 20,
+                  height: CARD_H * HAND_SCALE + 48,
+                }}
+              >
+                <span className="tray-label">
+                  {kind === 'run' ? 'Run · 0 pts' : kind === 'set' ? 'Set · 0 pts' : `Group · ${handPoints(t.cards)} pts`}
+                </span>
+                <button className="tray-x" onClick={() => ungroup(t.cards)} aria-label="Ungroup" title="Ungroup">
+                  ✕
+                </button>
+              </div>
+            );
+          })}
+
+        {/* drag targets on the felt: the discard pile and the meld area */}
+        {drag && dragging && drag.target.kind === 'discard' && (
+          <div
+            className={`drop-ring ${dragOk(drag.target) ? 'ok' : 'bad'}`}
+            style={{ left: DISCARD.x - 56, top: DISCARD.y - 74, width: 112, height: 148 }}
+          >
+            <span>{dragOk(drag.target) ? 'Discard' : 'Can’t discard'}</span>
+          </div>
+        )}
+        {drag && dragging && drag.target.kind === 'meld' && (
+          <div className={`drop-zone ${dragOk(drag.target) ? 'ok' : 'bad'}`}>
+            <span>{dragOk(drag.target) ? 'Drop to lay down the meld' : 'Not a meld'}</span>
+          </div>
+        )}
 
         {/* meld outlines: owner tint + sapaw targets */}
         {melds.map((box) => {
           const target = layOffTargets.includes(box.meld);
+          const hover =
+            drag && dragging && drag.target.kind === 'sapaw' && drag.target.box.meld.id === box.meld.id
+              ? dragOk(drag.target)
+                ? 'drop-ok'
+                : 'drop-bad'
+              : '';
           return (
             <button
               key={box.meld.id}
-              className={`meld-box ${target ? 'target' : ''} owner-${relOf(box.meld.owner, bottom)}`}
+              className={`meld-box ${target ? 'target' : ''} ${hover} owner-${relOf(box.meld.owner, bottom)}`}
               style={{ left: box.x - 6, top: box.y - 6, width: box.w + 12, height: box.h + 12 }}
               onClick={() => sapaw(box)}
               disabled={!target}
@@ -643,12 +797,12 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
             <div className="dock-prompt">
               {drawPhase &&
                 (pickup
-                  ? 'Draw from the stock, or take the glowing discard into a meld.'
+                  ? 'Draw from the stock, or take the discard: your glowing cards make a meld with it.'
                   : 'Your turn. Draw from the stock.')}
               {playPhase &&
                 !canOut &&
                 (selList.length === 0
-                  ? 'Select cards to meld or lay off, or pick one to discard.'
+                  ? 'Select or drag cards to meld, lay off, or discard.'
                   : selMeld
                     ? `That’s a ${selMeld}. Lay it down!`
                     : layOffTargets.length > 0
@@ -693,18 +847,35 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
           </div>
         )}
 
-        {/* hand tools */}
+        {/* hand tools: one row centred above your hand */}
         {you !== null && hand.length > 0 && (
-          <div className="hand-tools" onClick={(e) => e.stopPropagation()}>
-            <button className="sort-btn" onClick={sortNext} title="Sort your hand (or drag cards into any order)">
+          <div className="hand-tools" style={{ left: HAND_X }} onClick={(e) => e.stopPropagation()}>
+            <button className="btn sort-btn" onClick={sortNext} title="Sort your hand (or drag cards into any order)">
               Sort <span>▸ {SORT_LABEL[sortMode === 'rank' ? 'suit' : 'rank']}</span>
             </button>
-            <button onClick={groupSelected} disabled={!selMeld} title="Select cards that form a meld, then group them">
+            <button className="btn" onClick={groupSelected} disabled={!canGroup} title="Select 2 or more cards, then group them">
               Group
             </button>
             <span className="sep" />
-            <button className={autoGroup ? 'on' : ''} onClick={toggleAutoGroup}>
-              Auto-group {autoGroup ? 'on' : 'off'}
+            <button
+              className={`btn toggle ${autoGroup ? 'on' : ''}`}
+              role="switch"
+              aria-checked={autoGroup}
+              onClick={toggleAutoGroup}
+              title="Group melds in your hand automatically"
+            >
+              <span className="switch" aria-hidden="true" />
+              Auto-group
+            </button>
+            <button
+              className={`btn toggle ${autoSort ? 'on' : ''}`}
+              role="switch"
+              aria-checked={autoSort}
+              onClick={toggleAutoSort}
+              title="Sort your hand every time you draw from the stock"
+            >
+              <span className="switch" aria-hidden="true" />
+              Auto-sort
             </button>
           </div>
         )}
@@ -738,6 +909,11 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
         {callout && (
           <div key={callout.id} className={`callout tone-${callout.tone}`}>
             {callout.text}
+          </div>
+        )}
+        {turnBanner && (
+          <div key={turnBanner.id} className={`turn-banner ${turnBanner.fight ? 'fight' : ''}`} role="status">
+            {turnBanner.text}
           </div>
         )}
 
@@ -860,7 +1036,9 @@ function SeatPlate(props: {
             {score > 0 ? '+' : ''}
             {score}
           </span>
-          <span className="count">{props.handCount} cards</span>
+          <span className="count" title={`${props.handCount} cards in hand`}>
+            <b>{props.handCount}</b> {props.handCount === 1 ? 'card' : 'cards'}
+          </span>
           {props.exposed ? (
             <span className="tag ok" title="Has an exposed meld">open</span>
           ) : (

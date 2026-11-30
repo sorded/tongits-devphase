@@ -72,8 +72,9 @@ export function Rules() {
           <h3>Draw</h3>
           <p>
             At the start of your turn, if you have an exposed meld, you may <strong>call Draw</strong>. Each rival with
-            an exposed meld chooses to <strong>fight</strong> or <strong>fold</strong>. The lowest hand among the caller
-            and the fighters wins. Ties go to the caller.
+            an exposed meld (or a special set in hand) chooses to <strong>fight</strong> or <strong>fold</strong>. The
+            lowest hand among the caller and the fighters wins. On a tie the <strong>fighter</strong> wins; if the
+            caller and both fighters all tie, the player right after the caller wins.
           </p>
         </div>
         <div>
@@ -90,6 +91,14 @@ export function Rules() {
         When the round ends by Draw or by the stock running out, only your <strong>loose cards</strong> count. Melds
         still in your hand are worth nothing, so 7♥ 8♥ 9♥ K♠ counts as 10. You’re still burned if you never laid a
         meld down, though.
+      </p>
+
+      <h2>Special sets</h2>
+      <p>
+        Quietly holding a <strong>special set</strong> in your hand keeps you from being burned, even if you never laid
+        a meld down. A special set is <strong>four of a kind</strong>, or a <strong>run of 5 or more</strong> in one
+        suit (ace is low, so 10 J Q K A doesn’t count). With one you can still win when the stock runs out, you skip
+        the burned penalty, and you can fight a Draw call. Nobody else is told: your seat still shows “no meld”.
       </p>
 
       <h2>Turn clock</h2>

@@ -1,7 +1,7 @@
 import type { Card } from '../cards.js';
 import { fullDeck } from '../cards.js';
 import { type GameModule, IllegalMoveError } from '../core.js';
-import { bestPartition, canLayOff, classifyMeld, orderMeld } from '../melds.js';
+import { bestPartition, canLayOff, classifyMeld, hasSpecialSet, orderMeld } from '../melds.js';
 import { shuffle } from '../rng.js';
 import {
   DEFAULT_TONGITS_OPTIONS,
@@ -84,6 +84,14 @@ export function allowedDiscards(hand: readonly Card[], melds: readonly ExposedMe
   return free.length > 0 ? free : [...hand];
 }
 
+/**
+ * Not burned: you laid a meld down, or you're quietly holding a special set
+ * (four of a kind, or a same-suit run of 5+). Nobody else is told about the
+ * special set; it only shows when you get to answer a Draw call.
+ */
+export const safeFromBurn = (p: { exposed: boolean; hand: readonly Card[] }): boolean =>
+  p.exposed || hasSpecialSet(p.hand);
+
 /** You can go out (Tongits) when everything in hand is melds, plus at most one loose card. */
 export const canGoOut = (hand: readonly Card[]): boolean =>
   hand.length > 0 && bestPartition(hand).deadwood.length <= 1;
@@ -101,7 +109,9 @@ export function validateTongits(s: TongitsState, seat: number, m: TongitsMove): 
   if (s.phase === 'fight') {
     if (m.type !== 'challenge' && m.type !== 'fold') return 'Respond to the Draw call: challenge or fold.';
     if (s.fight?.pending[0] !== seat) return 'It is not your turn to respond.';
-    if (m.type === 'challenge' && !s.players[seat]!.exposed) return 'You need an exposed meld to challenge.';
+    if (m.type === 'challenge' && !safeFromBurn(s.players[seat]!)) {
+      return 'You need an exposed meld or a special set to challenge.';
+    }
     return null;
   }
 
@@ -271,7 +281,7 @@ export function applyTongits(
       events.push({ type: 'callDraw', seat });
       for (let k = 1; k < s.numPlayers; k++) {
         const other = (seat + k) % s.numPlayers;
-        if (s.players[other]!.exposed) s.fight.pending.push(other);
+        if (safeFromBurn(s.players[other]!)) s.fight.pending.push(other);
         else {
           s.fight.folded.push(other);
           events.push({ type: 'fold', seat: other, auto: true });
@@ -317,7 +327,7 @@ function turnOrderFrom(start: number, n: number): number[] {
 /** `pivot` = who went out (tongits), who discarded last (stock), or who called (fight). */
 function endRound(s: TongitsState, reason: RoundEndReason, pivot: number, events: TongitsEvent[]) {
   const n = s.numPlayers;
-  const burned = s.players.map((p) => !p.exposed);
+  const burned = s.players.map((p) => !safeFromBurn(p));
   const scores = s.players.map((p) => handScore(p.hand));
   let winner: number;
   let challengers: number[] = [];
@@ -330,9 +340,10 @@ function endRound(s: TongitsState, reason: RoundEndReason, pivot: number, events
     winner = lowestIn(scores, eligible.length > 0 ? eligible : order);
   } else {
     challengers = [...s.fight!.challengers];
-    // Caller first in the order, so the caller wins ties.
-    const order = turnOrderFrom(pivot, n).filter((seat) => seat === pivot || challengers.includes(seat));
-    winner = lowestIn(scores, order);
+    // Ties go against the caller: fighters come first (in turn order after the
+    // caller, so with a three-way tie the next player wins), the caller last.
+    const fighters = turnOrderFrom(pivot, n).filter((seat) => seat !== pivot && challengers.includes(seat));
+    winner = lowestIn(scores, [...fighters, pivot]);
   }
 
   const o = s.options;

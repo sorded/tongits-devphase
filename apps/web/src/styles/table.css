@@ -405,41 +405,77 @@
   flex: 1;
 }
 
+/* hand tools: one row of full-size buttons centred just above your hand */
 .hand-tools {
   position: absolute;
-  left: 48px;
-  top: 700px;
+  top: 590px;
   z-index: 700;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 10px;
-  background: rgb(0 0 0 / 0.3);
-  border: 1px solid rgb(248 216 146 / 0.1);
+  gap: 8px;
+  padding: 6px;
+  white-space: nowrap;
+  border-radius: 16px;
+  background: rgb(14 10 8 / 0.72);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 10px 26px rgb(0 0 0 / 0.4);
 }
-.hand-tools button {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 700;
-  padding: 4px 8px;
-  border-radius: 7px;
-  cursor: pointer;
+.hand-tools .btn {
+  gap: 9px;
 }
-.hand-tools button:hover {
-  color: var(--ivory);
-  background: rgb(255 255 255 / 0.06);
-}
-.hand-tools button.on {
+.hand-tools .btn.sort-btn {
   color: var(--gold-2);
+  border-color: var(--line-strong);
+  background: rgb(232 182 90 / 0.12);
+}
+.hand-tools .btn.sort-btn span {
+  color: var(--ivory);
+  font-weight: 800;
+}
+.hand-tools .btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .hand-tools .sep {
   width: 1px;
-  height: 16px;
-  background: rgb(248 216 146 / 0.15);
-  margin: 0 2px;
+  height: 26px;
+  background: rgb(248 216 146 / 0.18);
+}
+/* on/off switch inside Auto-group and Auto-sort */
+.hand-tools .switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  transition: background 0.18s ease-out;
+}
+.hand-tools .switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition:
+    transform 0.18s ease-out,
+    background 0.18s ease-out;
+}
+.hand-tools .toggle.on .switch {
+  background: var(--gold);
+}
+.hand-tools .toggle.on .switch::after {
+  transform: translateX(14px);
+  background: #2a1a07;
+}
+.hand-tools .toggle:not(.on) {
+  color: var(--muted);
 }
 
 .emote-anchor {
@@ -721,21 +757,6 @@
   box-shadow: 0 2px 6px rgb(0 0 0 / 0.4);
   pointer-events: none;
 }
-.hand-tools button.sort-btn {
-  color: var(--gold-2);
-  border: 1px solid var(--line-strong);
-  background: rgb(232 182 90 / 0.1);
-  font-size: 12.5px;
-  padding: 5px 12px;
-}
-.hand-tools button.sort-btn span {
-  color: var(--ivory);
-  font-weight: 800;
-}
-.hand-tools button.sort-btn:hover {
-  background: rgb(232 182 90 / 0.2);
-  color: var(--gold-2);
-}
 
 /* results: melds held in hand are free */
 .free-meld {
@@ -805,11 +826,6 @@
 .sprite.grouped {
   cursor: pointer;
 }
-.hand-tools button:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
 .dock-buttons {
   flex-wrap: wrap;
 }
@@ -893,4 +909,192 @@
   background: var(--gold-2);
   border-radius: 5px;
   padding: 1px 6px;
+}
+
+/* ── seat plates: card count you can read at a glance ── */
+.plate-meta {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.plate-meta .count {
+  color: var(--ivory);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.plate-meta .count b {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--gold-2);
+  margin-right: 1px;
+}
+
+/* ── your groups that aren't melds: just for organising ── */
+.group-tray.loose {
+  border: 1.5px dashed rgb(248 216 146 / 0.4);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.01) 40%);
+  box-shadow: none;
+}
+.group-tray.loose .tray-label {
+  color: #2a1a07;
+  background: rgb(248 216 146 / 0.75);
+}
+.group-tray.loose .tray-x {
+  color: var(--gold-2);
+}
+
+/* ── cards that make a meld with the discard ── */
+.sprite.pickable:not(.selected) .card-front {
+  animation: glow-pick 1.3s ease-in-out infinite;
+}
+@keyframes glow-pick {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px rgb(59 227 195 / 0.85),
+      0 0 14px rgb(59 227 195 / 0.35);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3px rgb(59 227 195 / 1),
+      0 0 30px rgb(59 227 195 / 0.7);
+  }
+}
+
+/* ── drag and drop targets ── */
+.drop-ring,
+.drop-zone {
+  position: absolute;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  border-radius: 14px;
+  border: 2px dashed;
+  animation: fade-in 0.15s ease-out;
+}
+.drop-ring {
+  z-index: 600;
+  align-items: flex-start;
+}
+.drop-zone {
+  z-index: 150;
+  left: 250px;
+  top: 420px;
+  width: 1100px;
+  height: 165px;
+  align-items: center;
+}
+.drop-ring.ok,
+.drop-zone.ok {
+  border-color: var(--gold-2);
+  background: rgb(232 182 90 / 0.08);
+  box-shadow: 0 0 30px rgb(232 182 90 / 0.3);
+}
+.drop-ring.bad,
+.drop-zone.bad {
+  border-color: var(--rose);
+  background: rgb(255 90 110 / 0.07);
+}
+.drop-ring span,
+.drop-zone span {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ivory);
+  background: rgb(0 0 0 / 0.6);
+  border-radius: 6px;
+  padding: 3px 10px;
+}
+.drop-ring span {
+  margin-top: -12px;
+}
+.meld-box.drop-ok {
+  border-color: var(--gold-2);
+  background: rgb(232 182 90 / 0.14);
+}
+.meld-box.drop-bad {
+  border-color: var(--rose);
+  background: rgb(255 90 110 / 0.1);
+}
+.group-tray.drop-ok {
+  border-color: var(--gold-2);
+  box-shadow: 0 0 30px rgb(232 182 90 / 0.4);
+}
+
+/* keep the meld-zone caption above the card you're dragging */
+.drop-zone {
+  align-items: flex-start;
+}
+.drop-zone span {
+  margin-top: -12px;
+}
+
+/* ── it's your move: a banner when it starts, a glow for as long as it lasts ── */
+.turn-banner {
+  position: absolute;
+  left: 50%;
+  top: 520px;
+  z-index: 950;
+  transform: translate(-50%, -50%);
+  padding: 10px 70px;
+  font-family: var(--display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 88px;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: var(--gold-2);
+  pointer-events: none;
+  font-variation-settings: 'opsz' 144, 'SOFT' 100, 'WONK' 1;
+  background: radial-gradient(ellipse at center, rgb(10 6 4 / 0.6), rgb(10 6 4 / 0) 70%);
+  text-shadow:
+    0 4px 0 rgb(0 0 0 / 0.35),
+    0 0 40px rgb(232 182 90 / 0.55),
+    0 10px 40px rgb(0 0 0 / 0.6);
+  animation: callout 1.5s cubic-bezier(0.2, 0.9, 0.25, 1.2) forwards;
+}
+.turn-banner.fight {
+  color: #ff8a99;
+  text-shadow:
+    0 4px 0 rgb(0 0 0 / 0.35),
+    0 0 40px rgb(255 90 110 / 0.5),
+    0 10px 40px rgb(0 0 0 / 0.6);
+}
+/* covers the felt and its wooden rim; the top fades out so the glow hugs your side of the table */
+.turn-glow {
+  position: absolute;
+  inset: 12px 20px 20px;
+  z-index: 1;
+  border-radius: 254px;
+  pointer-events: none;
+  background: radial-gradient(ellipse 62% 58% at 48% 100%, rgb(232 182 90 / 0.55), rgb(232 182 90 / 0.2) 55%, transparent 82%);
+  box-shadow:
+    inset 0 0 0 7px rgb(248 216 146 / 1),
+    inset 0 0 70px 22px rgb(232 182 90 / 0.75);
+  -webkit-mask-image: linear-gradient(to top, #000 45%, transparent 90%);
+  mask-image: linear-gradient(to top, #000 45%, transparent 90%);
+  animation: turn-glow 1.4s ease-in-out infinite;
+}
+.turn-glow.fight {
+  background: radial-gradient(ellipse 62% 58% at 48% 100%, rgb(255 90 110 / 0.48), rgb(255 90 110 / 0.16) 55%, transparent 82%);
+  box-shadow:
+    inset 0 0 0 7px rgb(255 138 153 / 1),
+    inset 0 0 70px 22px rgb(255 90 110 / 0.7);
+}
+@keyframes turn-glow {
+  0%,
+  100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-banner,
+  .turn-glow {
+    animation: none !important;
+  }
 }

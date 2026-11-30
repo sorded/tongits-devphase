@@ -1,7 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { bestPartition, canLayOff, classifyMeld, findAllMelds, parseCards } from '../src/index.js';
+import { bestPartition, canLayOff, classifyMeld, findAllMelds, hasSpecialSet, parseCards } from '../src/index.js';
 
 const c = parseCards;
+
+describe('hasSpecialSet', () => {
+  it('counts four of a kind and same-suit runs of 5+', () => {
+    expect(hasSpecialSet(c('9S 9H 9D 9C 2H'))).toBe(true);
+    expect(hasSpecialSet(c('3H 4H 5H 6H 7H KD'))).toBe(true);
+    expect(hasSpecialSet(c('AS 2S 3S 4S 5S 6S'))).toBe(true);
+  });
+  it('ignores smaller melds, mixed-suit straights, flushes and ace-high runs', () => {
+    expect(hasSpecialSet(c('9S 9H 9D 2H'))).toBe(false);
+    expect(hasSpecialSet(c('3H 4H 5H 6H KD'))).toBe(false);
+    expect(hasSpecialSet(c('3H 4S 5H 6D 7C'))).toBe(false);
+    expect(hasSpecialSet(c('2H 5H 8H JH KH'))).toBe(false);
+    expect(hasSpecialSet(c('10H JH QH KH AH'))).toBe(false);
+  });
+});
 
 describe('classifyMeld', () => {
   it('accepts sets of 3 and 4', () => {

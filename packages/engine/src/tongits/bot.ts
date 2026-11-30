@@ -1,6 +1,6 @@
 import { type Card, cardPoints, rankOf, suitOf } from '../cards.js';
 import { bestPartition, canLayOff, findAllMelds } from '../melds.js';
-import { allowedDiscards, handScore } from './rules.js';
+import { allowedDiscards, handScore, safeFromBurn } from './rules.js';
 import type { ExposedMeld, TongitsMove, TongitsView } from './types.js';
 
 export type BotLevel = 'easy' | 'normal' | 'sharp';
@@ -18,7 +18,7 @@ export function chooseTongitsMove(view: TongitsView, level: BotLevel, rand: () =
 
   // ── Responding to someone's Draw call ──
   if (view.phase === 'fight') {
-    if (!me.exposed) return { type: 'fold' };
+    if (!safeFromBurn({ exposed: me.exposed, hand })) return { type: 'fold' };
     const pts = handScore(hand);
     const caller = view.players[view.fight!.caller]!;
     const challenge =

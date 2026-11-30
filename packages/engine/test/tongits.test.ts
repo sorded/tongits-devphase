@@ -10,6 +10,7 @@ import {
   parseCards,
   setupTongits,
   timeoutMove,
+  tongitsViewFor,
   validateTongits,
 } from '../src/index.js';
 
@@ -144,6 +145,62 @@ describe('round end', () => {
     expect(next.result!.burned).toEqual([false, false, true]);
   });
 
+  it('stock out: a special set held in hand keeps you from being burned', () => {
+    const s = state({
+      // Seat 2 never laid down a meld but quietly holds four 9s: 2 loose points.
+      hands: ['8S 8D', 'KS', '9S 9H 9D 9C 2D'],
+      stock: '',
+      phase: 'play',
+      melds: [
+        { owner: 0, cards: '2H 3H 4H' },
+        { owner: 1, cards: '5C 6C 7C' },
+      ],
+    });
+    // The special set doesn't show up in anyone's view.
+    expect(tongitsViewFor(s, 0).players[2]!.exposed).toBe(false);
+    const next = applyTongits(s, 0, { type: 'discard', card: c('8S')[0]! }).state;
+    expect(next.result!.reason).toBe('stock');
+    expect(next.result!.burned).toEqual([false, false, false]);
+    expect(next.result!.winner).toBe(2); // 2 pts beats 8 and 10
+    // No burned penalty: each loser pays only the base point.
+    expect(next.result!.deltas).toEqual([-1, -1, 2]);
+  });
+
+  it('Draw fight: a special set in hand lets you fight instead of auto-folding', () => {
+    const s = state({
+      // Seat 2 has no exposed meld, but holds a 5-card heart run.
+      hands: ['5S 4D', 'AS 2C', '3H 4H 5H 6H 7H'],
+      melds: [
+        { owner: 0, cards: '2S 3S 4S' },
+        { owner: 1, cards: '5C 6C 7C' },
+      ],
+    });
+    const called = applyTongits(s, 0, { type: 'callDraw' });
+    expect(called.state.fight!.pending).toEqual([1, 2]);
+    expect(called.state.fight!.folded).toEqual([]);
+    const afterFold = applyTongits(called.state, 1, { type: 'fold' }).state;
+    expect(validateTongits(afterFold, 2, { type: 'challenge' })).toBeNull();
+    const done = applyTongits(afterFold, 2, { type: 'challenge' }).state;
+    expect(done.result!.winner).toBe(2); // 0 pts vs 9
+    expect(done.result!.burned[2]).toBe(false);
+  });
+
+  it('Draw fight: without a meld or special set you still auto-fold and cannot challenge', () => {
+    const s = state({
+      hands: ['5S 4D', 'AS 2C', '3H 4H 5H 6H KD'],
+      melds: [
+        { owner: 0, cards: '2S 3S 4S' },
+        { owner: 1, cards: '5C 6C 7C' },
+      ],
+    });
+    const called = applyTongits(s, 0, { type: 'callDraw' }).state;
+    expect(called.fight!.folded).toEqual([2]);
+    // Even if seat 2 were asked, a challenge would be refused.
+    const forced = structuredClone(called);
+    forced.fight!.pending = [2];
+    expect(validateTongits(forced, 2, { type: 'challenge' })).toMatch(/special set/);
+  });
+
   it('Draw fight: challenger with fewer points wins; burned players auto-fold', () => {
     const s = state({
       hands: ['5S 4D', 'AS 2C', 'KH QH'],
@@ -166,24 +223,48 @@ describe('round end', () => {
     expect(done.result!.deltas).toEqual([-2, 4, -2]);
   });
 
-  it('Draw fight: caller wins ties and wins outright when everyone folds', () => {
-    const tie = state({
-      hands: ['5S', '5D', 'KH'],
+  /** Seats 0, 1 and 2 all have melds down; `hands` sets their loose points. Seat `caller` calls Draw. */
+  const fight = (hands: [string, string, string], caller: number, answers: Record<number, 'challenge' | 'fold'>) => {
+    let s = state({
+      hands,
+      turn: caller,
       melds: [
         { owner: 0, cards: '2H 3H 4H' },
         { owner: 1, cards: '5C 6C 7C' },
         { owner: 2, cards: '9D 10D JD' },
       ],
     });
-    let s = applyTongits(tie, 0, { type: 'callDraw' }).state;
-    s = applyTongits(s, 1, { type: 'challenge' }).state;
-    s = applyTongits(s, 2, { type: 'fold' }).state;
-    expect(s.result!.winner).toBe(0);
+    s = applyTongits(s, caller, { type: 'callDraw' }).state;
+    for (let k = 1; k <= 2; k++) {
+      const seat = (caller + k) % 3;
+      s = applyTongits(s, seat, { type: answers[seat]! }).state;
+    }
+    return s.result!;
+  };
 
-    let f = applyTongits(tie, 0, { type: 'callDraw' }).state;
-    f = applyTongits(f, 1, { type: 'fold' }).state;
-    f = applyTongits(f, 2, { type: 'fold' }).state;
-    expect(f.result!.winner).toBe(0);
+  it('Draw fight: a fighter who ties the caller wins', () => {
+    // Caller 5 vs fighter 5: the fighter wins; seat 2 folded.
+    expect(fight(['5S', '5D', 'KH'], 0, { 1: 'challenge', 2: 'fold' }).winner).toBe(1);
+    // Same with the other seat fighting.
+    expect(fight(['5S', 'KH', '5D'], 0, { 1: 'fold', 2: 'challenge' }).winner).toBe(2);
+    // A fighter who folded doesn't count, even with equal points.
+    expect(fight(['5S', '5D', '5H'], 0, { 1: 'fold', 2: 'challenge' }).winner).toBe(2);
+  });
+
+  it('Draw fight: three-way tie goes to the player right after the caller', () => {
+    expect(fight(['5S', '5D', '5H'], 0, { 1: 'challenge', 2: 'challenge' }).winner).toBe(1);
+    expect(fight(['5S', '5D', '5H'], 1, { 2: 'challenge', 0: 'challenge' }).winner).toBe(2);
+    expect(fight(['5S', '5D', '5H'], 2, { 0: 'challenge', 1: 'challenge' }).winner).toBe(0);
+  });
+
+  it('Draw fight: two fighters tied below the caller, the one after the caller wins', () => {
+    expect(fight(['8S', '3D', '3H'], 0, { 1: 'challenge', 2: 'challenge' }).winner).toBe(1);
+    expect(fight(['3D', '8S', '3H'], 1, { 2: 'challenge', 0: 'challenge' }).winner).toBe(2);
+  });
+
+  it('Draw fight: caller still wins with the lowest hand, or when everyone folds', () => {
+    expect(fight(['2S', '5D', '5H'], 0, { 1: 'challenge', 2: 'challenge' }).winner).toBe(0);
+    expect(fight(['5S', '5D', 'KH'], 0, { 1: 'fold', 2: 'fold' }).winner).toBe(0);
   });
 
   it('cannot call Draw without an exposed meld', () => {
