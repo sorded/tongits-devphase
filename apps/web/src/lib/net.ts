@@ -1,10 +1,18 @@
-import type { TongitsEvent, TongitsMove, TongitsView } from '@cardhub/engine';
-import type { ClientMsg, Emote, PublicUser, RoomInfo, ServerMsg } from '@cardhub/protocol';
+import type {
+  ClientMsg,
+  Emote,
+  GameEvent,
+  GameMove,
+  GameView,
+  PublicUser,
+  RoomInfo,
+  ServerMsg,
+} from '@cardhub/protocol';
 import { useSyncExternalStore } from 'react';
 
-export interface EventBatch {
+export interface EventBatch<E = GameEvent> {
   id: number;
-  events: TongitsEvent[];
+  events: E[];
 }
 
 export interface EmoteBubble {
@@ -17,7 +25,7 @@ export interface NetState {
   user: PublicUser | null;
   online: boolean;
   room: RoomInfo | null;
-  view: TongitsView | null;
+  view: GameView | null;
   batch: EventBatch;
   emotes: EmoteBubble[];
   toast: { id: number; message: string; tone: 'error' | 'info' } | null;
@@ -143,14 +151,15 @@ export function send(msg: ClientMsg) {
   else outbox.push(msg);
 }
 
-export const sendMove = (move: TongitsMove) => send({ t: 'move', move });
+export const sendMove = (move: GameMove) => send({ t: 'move', move });
 
 function receive(msg: ServerMsg) {
   switch (msg.t) {
     case 'hello':
       return set({ user: msg.user });
     case 'room':
-      return set({ room: msg.room });
+      // A different table: drop the old one's cards so they never flash up.
+      return set(state.room?.code === msg.room.code ? { room: msg.room } : { room: msg.room, view: null });
     case 'leftRoom':
       return set({ room: null, view: null });
     case 'game':

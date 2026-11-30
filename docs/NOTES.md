@@ -5,7 +5,7 @@ Running log of decisions and playtest feedback, kept so anyone picking the proje
 ## Vision
 
 - A card-game hub with a classy-casino look that is still vibrant and highly interactive. Generic, template-looking UI is explicitly unwanted.
-- Games, in order: **Tongits** (done), then Pusoy (13-card), Lucky 9, Blackjack, Texas Hold'em.
+- Games, in order: **Tongits** (done), **Blackjack** (in progress, incomplete), then Pusoy (13-card), Lucky 9, Texas Hold'em.
 - Online multiplayer by room code, plus bots. Real accounts with profiles, stats and leaderboards; later friends/invites, emotes, achievements and cosmetics.
 - Just for fun: no gambling, nothing purchasable.
 - Desktop first. Hosted on a school server that can run Node.js.
@@ -39,6 +39,28 @@ These apply to Tongits only, not to future games.
 - Points (just for fun): base 1, +2 Tongits bonus, +1 burned, +1 for losing a Draw fight.
 - **Clock (multiplayer only)**: 30 s per turn. On timeout the game draws if needed, then throws the highest-value loose card (melded and must-lay-off cards are protected; ties go to the higher rank). The player is not marked away. A Draw-call answer gets 20 s, then auto-folds. Solo games vs bots have no clock. Disconnected players are auto-played by a bot until they return.
 
+## Adding a game
+
+- `packages/protocol` `GAMES` lists each game's seats, how many filled seats it needs to deal (`minToStart`), whether people can sit down between rounds, and whether a leaver's seat goes to a bot.
+- `apps/server/src/games.ts` has one `GameDef` per game: how to deal a round (`newRound`, which gets the previous state so a shoe can carry over), bot and timeout moves, the clock, and the round outcome (score deltas, next dealer, stats to record or null). `Room` drives every game through it.
+- The web client picks the table component from `room.game`; shared table pieces (stage scaling, sprites, turn banner, avatars) live in `apps/web/src/ui/table-kit.tsx` and `ui/stage.ts`.
+
+## Blackjack status: incomplete
+
+Blackjack lives on the `blackjack` branch and is **not finished**; it is not on `main`. As of the first playtest (2026-11-30):
+
+- **Needs more playtesting**, especially splits, insurance and multi-player tables over the tunnel.
+- **Features missing**: Blackjack stats and a Blackjack leaderboard tab, plus more still to be listed by the owner.
+- **Bugs found** in testing, to be written down here once the owner lists them.
+
+## Blackjack house rules
+
+- 1–5 players against the house dealer; the host can deal alone, and anyone can take an open seat at any time (dealt in from the next hand). Leavers' seats empty (their current hand stands). Bots play basic strategy; Quick game is you alone vs the dealer.
+- Six decks with unique card ids (`id % 52` is the face); reshuffled before a hand once 75% has been dealt.
+- Dealer stands on all 17s, peeks under an ace or ten. Blackjack pays 3:2.
+- Double on any first two cards; double after split allowed. Split equal values up to 4 hands; aces once, one card each; 21 on a split hand isn't blackjack. Late surrender, first two cards only, not after a split. Insurance (½ point, pays 2:1) offered on a dealer ace before the peek.
+- Fixed 1-point hands, no betting: win +1, blackjack +1.5, double ±2, surrender −½. Turns go one at a time in seat order; 30 s per hand (15 s for insurance) with 2+ humans; timeout = stand / no insurance. No stats recorded yet.
+
 ## Tongits table UI
 
 - **Hand**: drag loose cards into any order. One **Sort** button toggles A→K / grouped by suit.
@@ -69,5 +91,6 @@ These apply to Tongits only, not to future games.
 ## Not done yet
 
 - Achievements, cosmetics, friends/invites, match history.
-- The next games: Pusoy, Lucky 9, Blackjack, Texas Hold'em.
+- The next games: Pusoy, Lucky 9, Texas Hold'em.
+- Blackjack stats and a Blackjack leaderboard tab.
 - Mobile layout (desktop first for now).

@@ -1,30 +1,13 @@
 import type { Card, ExposedMeld, TongitsView } from '@cardhub/engine';
+import { CARD_H, CARD_W, type Pose, type StageSprite } from '../ui/stage';
 
 /**
- * All table geometry lives in a fixed 1600×900 "stage" that is scaled to fit
- * the window. Every card is one absolutely positioned sprite keyed by its
- * identity, so moving it between zones is just a CSS transform transition.
+ * Tongits table geometry on the shared 1600×900 stage. Every card is one
+ * absolutely positioned sprite keyed by its identity.
  */
-export const W = 1600;
-export const H = 900;
-export const CARD_W = 96;
-export const CARD_H = 134;
+export { CARD_H, CARD_W, H, type Pose, W } from '../ui/stage';
 
-export interface Pose {
-  x: number; // centre
-  y: number;
-  rot: number; // degrees
-  scale: number;
-  z: number;
-}
-
-export interface Sprite {
-  key: string;
-  card: Card | null; // null = hidden card back
-  faceUp: boolean;
-  pose: Pose;
-  /** Where the card appears from the first time it is shown. */
-  spawn?: { pose: Pose; faceUp: boolean; delay: number };
+export interface Sprite extends StageSprite {
   zone: 'hand' | 'opp' | 'stock' | 'discard' | 'meld';
   meldId?: number;
 }

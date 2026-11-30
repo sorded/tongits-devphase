@@ -266,7 +266,7 @@ main > * {
 }
 .coming-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 14px;
 }
 .coming-tile {
@@ -616,4 +616,55 @@ main > * {
   .topbar nav {
     display: none;
   }
+}
+
+/* five-seat tables (Blackjack) */
+.seats.seats-5 {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+}
+@media (max-width: 900px) {
+  .seats.seats-5 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* game picker (home and rules) */
+.game-tabs {
+  display: inline-flex;
+  gap: 4px;
+  margin: 10px 0 14px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgb(0 0 0 / 0.3);
+  border: 1px solid var(--line);
+}
+.game-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 800;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+.game-tabs button:hover {
+  color: var(--ivory);
+}
+.game-tabs button.on {
+  color: #2a1a07;
+  background: var(--gold-2);
+}
+.game-tabs .tab-suit {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+.game-tabs button:not(.on) .tab-suit.red {
+  fill: #ff8a99;
 }

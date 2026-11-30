@@ -2,7 +2,7 @@ import type { ProfileInfo } from '@cardhub/protocol';
 import { useEffect, useState } from 'react';
 import { api, changeIdentity, toast, useNet } from '../lib/net';
 import { navigate } from '../lib/router';
-import { hueFor, initials } from '../tongits/Table';
+import { hueFor, initials } from '../ui/table-kit';
 
 const GAME_NAMES: Record<string, string> = { tongits: 'Tongits' };
 

@@ -1,5 +1,6 @@
 import { DEFAULT_TONGITS_OPTIONS, parseCards } from '@cardhub/engine';
 import { MiniCard } from '../ui/Card';
+import { GameTabs, useGamePick } from './Home';
 
 const Cards = ({ s }: { s: string }) => (
   <span className="rule-cards">
@@ -10,10 +11,125 @@ const Cards = ({ s }: { s: string }) => (
 );
 
 export function Rules() {
-  const o = DEFAULT_TONGITS_OPTIONS;
+  const [game, setGame] = useGamePick();
   return (
     <div className="page narrow rules">
       <div className="eyebrow">House rules</div>
+      <GameTabs game={game} onPick={setGame} />
+      {game === 'tongits' ? <TongitsRules /> : <BlackjackRules />}
+    </div>
+  );
+}
+
+function BlackjackRules() {
+  return (
+    <>
+      <h1>How to play Blackjack</h1>
+      <p className="lede">
+        Up to five players, each playing their own hand against the house dealer. Get closer to 21 than the dealer
+        without going over. Six decks, shuffled again once about three quarters of the shoe has been dealt.
+      </p>
+
+      <h2>Card values</h2>
+      <div className="rule-grid three">
+        <div>
+          <h3>Number cards</h3>
+          <p>Face value.</p>
+          <Cards s="2D 7S 10H" />
+        </div>
+        <div>
+          <h3>Face cards</h3>
+          <p>J, Q and K are worth 10.</p>
+          <Cards s="JC QH KS" />
+        </div>
+        <div>
+          <h3>Aces</h3>
+          <p>1 or 11, whichever helps. A hand counting an ace as 11 is “soft”.</p>
+          <Cards s="AS 6H" />
+        </div>
+      </div>
+      <p>
+        <strong>Blackjack</strong> is an ace and a ten-value card as your first two cards. It beats every other 21 and
+        pays 3 to 2.
+      </p>
+
+      <h2>Your turn</h2>
+      <ul>
+        <li>
+          <strong>Hit</strong> (H) to take a card, <strong>Stand</strong> (S) to keep what you have. Go over 21 and you
+          bust and lose, whatever the dealer does.
+        </li>
+        <li>
+          <strong>Double</strong> (D) on your first two cards: your stake doubles and you get exactly one more card.
+        </li>
+        <li>
+          <strong>Split</strong> (P) two cards of the same value into two hands, each with its own card. You can split
+          again up to four hands, and double after splitting. Split aces get one card each, and 21 there counts as 21,
+          not blackjack.
+        </li>
+        <li>
+          <strong>Surrender</strong> (R) on your first two cards to give up the hand and lose only half. Not after a
+          split.
+        </li>
+      </ul>
+      <p>Players take turns one at a time, left to right. With other people at the table, each hand has a
+        30-second clock; if it runs out, you stand.</p>
+
+      <h2>The dealer</h2>
+      <p>
+        The dealer gets one card up and one face down. With an ace or a ten-value card showing, the dealer peeks: a
+        dealer blackjack ends the hand at once (your blackjack pushes, everything else loses). After everyone has
+        played, the dealer turns over the hole card and draws to 17, <strong>standing on all 17s</strong>, soft ones
+        included.
+      </p>
+
+      <h2>Insurance</h2>
+      <p>
+        When the dealer shows an ace, you’re offered insurance for half a point before the peek. It pays 2 to 1 if the
+        dealer has blackjack, so it breaks even against the hand you lose; otherwise you lose the half point and play
+        on.
+      </p>
+
+      <h2>Points</h2>
+      <p>No chips, no betting: every hand is worth one point, just for fun.</p>
+      <ul className="scoring">
+        <li>
+          <span>Win</span>
+          <strong>+1</strong>
+        </li>
+        <li>
+          <span>Blackjack</span>
+          <strong>+1.5</strong>
+        </li>
+        <li>
+          <span>Push (tie)</span>
+          <strong>0</strong>
+        </li>
+        <li>
+          <span>Lose or bust</span>
+          <strong>−1</strong>
+        </li>
+        <li>
+          <span>Doubled hand</span>
+          <strong>±2</strong>
+        </li>
+        <li>
+          <span>Surrender</span>
+          <strong>−½</strong>
+        </li>
+      </ul>
+      <p className="muted">
+        Join any open seat, even mid-game: you’re dealt in from the next hand. The host can add house bots, which play
+        basic strategy.
+      </p>
+    </>
+  );
+}
+
+function TongitsRules() {
+  const o = DEFAULT_TONGITS_OPTIONS;
+  return (
+    <>
       <h1>How to play Tongits</h1>
       <p className="lede">
         Three players, one 52-card deck, no jokers. The dealer gets 13 cards, everyone else 12, and the rest form the
@@ -138,6 +254,6 @@ export function Rules() {
         </li>
       </ul>
       <p className="muted">The round’s winner deals the next one.</p>
-    </div>
+    </>
   );
 }

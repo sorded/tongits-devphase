@@ -12,11 +12,21 @@ import {
   orderMeld,
   sortCards,
 } from '@cardhub/engine';
-import { EMOTES, type Emote, type RoomInfo } from '@cardhub/protocol';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { EMOTES, type RoomInfo } from '@cardhub/protocol';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type EmoteBubble, type EventBatch, send, sendMove, toast } from '../lib/net';
 import { sfx } from '../lib/sound';
-import { CardView, MiniCard } from '../ui/Card';
+import { MiniCard } from '../ui/Card';
+import {
+  EMOTE_TEXT,
+  SpriteView,
+  hueFor,
+  initials,
+  seatName,
+  useNow,
+  useStageScale,
+  useStoredBool,
+} from '../ui/table-kit';
 import {
   CARD_H,
   CARD_W,
@@ -50,63 +60,16 @@ import {
   sortedGroups,
 } from './groups';
 
-export const EMOTE_TEXT: Record<Emote, string> = {
-  nice: 'Nice one!',
-  gg: 'GG',
-  wow: 'Whoa!',
-  haha: 'Haha',
-  hurry: 'Tick tock…',
-  oops: 'Oops',
-  fire: 'On fire!',
-  cry: 'Unlucky…',
-};
-
 const REASON_TEXT = { tongits: 'Tongits!', stock: 'Stock ran out', fight: 'Draw showdown' } as const;
 
 interface Props {
   room: RoomInfo;
   view: TongitsView;
-  batch: EventBatch;
+  batch: EventBatch<TongitsEvent>;
   emotes: EmoteBubble[];
 }
 
 // ───────────────────────────── helpers ─────────────────────────────
-
-function useStageScale(ref: React.RefObject<HTMLDivElement>) {
-  const [scale, setScale] = useState(1);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setScale(Math.min(el.clientWidth / W, el.clientHeight / H)));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref]);
-  return scale;
-}
-
-function useNow(active: boolean) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const id = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(id);
-  }, [active]);
-  return now;
-}
-
-function useStoredBool(key: string, initial: boolean) {
-  const [v, setV] = useState(() => {
-    const s = localStorage.getItem(key);
-    return s === null ? initial : s === '1';
-  });
-  return [v, (next: boolean) => (localStorage.setItem(key, next ? '1' : '0'), setV(next))] as const;
-}
-
-function seatName(room: RoomInfo, seat: number, you: number | null) {
-  if (seat === you) return 'You';
-  const s = room.seats[seat];
-  return s && s.kind !== 'empty' ? s.name : `Seat ${seat + 1}`;
-}
 
 /** Best way to take the discard: fewest leftover points afterwards. */
 function bestPickup(hand: Card[], top: Card): Card[] | null {
@@ -132,55 +95,6 @@ type DropTarget =
   | { kind: 'none' };
 
 const SORT_LABEL: Record<SortMode, string> = { rank: 'A→K', suit: 'Suits' };
-
-// ───────────────────────────── sprite ─────────────────────────────
-
-const SpriteView = memo(function SpriteView(props: {
-  s: Sprite;
-  className?: string;
-  onClick?: () => void;
-  onDoubleClick?: () => void;
-  onPointerDown?: (e: React.PointerEvent) => void;
-}) {
-  const { s } = props;
-  const [arrived, setArrived] = useState(!s.spawn);
-  const mountedAt = useRef(performance.now());
-  useLayoutEffect(() => {
-    if (arrived) return;
-    let r2 = 0;
-    const r1 = requestAnimationFrame(() => {
-      r2 = requestAnimationFrame(() => setArrived(true));
-    });
-    return () => {
-      cancelAnimationFrame(r1);
-      cancelAnimationFrame(r2);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const p = arrived ? s.pose : s.spawn!.pose;
-  const faceUp = arrived ? s.faceUp : s.spawn!.faceUp;
-  // The spawn delay staggers only the first flight (the deal), never later moves.
-  const delay = s.spawn && performance.now() - mountedAt.current < 100 ? s.spawn.delay : 0;
-  return (
-    <div
-      className={`sprite zone-${s.zone} ${props.className ?? ''}`}
-      style={{
-        transform: `translate(${p.x - CARD_W / 2}px, ${p.y - CARD_H / 2}px) rotate(${p.rot}deg) scale(${p.scale})`,
-        zIndex: p.z,
-        transitionDelay: `${delay}ms`,
-        ['--flip-delay' as string]: `${delay + 120}ms`,
-      }}
-      onClick={props.onClick}
-      onDoubleClick={props.onDoubleClick}
-      onPointerDown={props.onPointerDown}
-    >
-      <div className="lift">
-        <CardView card={s.card} faceUp={faceUp} />
-      </div>
-    </div>
-  );
-});
 
 // ───────────────────────────── table ─────────────────────────────
 
@@ -985,17 +899,6 @@ export function TongitsTable({ room, view, batch, emotes }: Props) {
 }
 
 // ───────────────────────────── seat plate ─────────────────────────────
-
-const AVATAR_HUES = [12, 38, 152, 188, 215, 268, 320, 350];
-export function hueFor(name: string) {
-  let h = 0;
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return AVATAR_HUES[h % AVATAR_HUES.length]!;
-}
-export function initials(name: string) {
-  const parts = name.replace(/\(bot\)/i, '').trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? '?') + (parts.length > 1 ? (parts[1]?.[0] ?? '') : '')).toUpperCase();
-}
 
 function SeatPlate(props: {
   rel: Rel;

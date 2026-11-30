@@ -1,9 +1,11 @@
-import type { BotLevel } from '@cardhub/engine';
-import type { RoomInfo } from '@cardhub/protocol';
+import type { BlackjackEvent, BotLevel, TongitsEvent } from '@cardhub/engine';
+import { GAMES, type RoomInfo } from '@cardhub/protocol';
 import { useEffect, useState } from 'react';
-import { send, toast, useNet } from '../lib/net';
+import { BlackjackTable } from '../blackjack/Table';
+import { type EventBatch, send, toast, useNet } from '../lib/net';
 import { navigate } from '../lib/router';
-import { TongitsTable, hueFor, initials } from '../tongits/Table';
+import { TongitsTable } from '../tongits/Table';
+import { hueFor, initials } from '../ui/table-kit';
 
 export function RoomPage({ code }: { code: string }) {
   const net = useNet();
@@ -52,8 +54,20 @@ export function RoomPage({ code }: { code: string }) {
           Leave table
         </button>
       </div>
-      {net.view ? (
-        <TongitsTable room={room} view={net.view} batch={net.batch} emotes={net.emotes} />
+      {net.view?.game === 'tongits' && room.game === 'tongits' ? (
+        <TongitsTable
+          room={room}
+          view={net.view}
+          batch={net.batch as EventBatch<TongitsEvent>}
+          emotes={net.emotes}
+        />
+      ) : net.view?.game === 'blackjack' && room.game === 'blackjack' ? (
+        <BlackjackTable
+          room={room}
+          view={net.view}
+          batch={net.batch as EventBatch<BlackjackEvent>}
+          emotes={net.emotes}
+        />
       ) : (
         <div className="center-note">
           <div className="spinner" />
@@ -67,7 +81,10 @@ export function RoomPage({ code }: { code: string }) {
 function Lobby({ room, myId, onLeave }: { room: RoomInfo; myId: number; onLeave: () => void }) {
   const isHost = room.hostId === myId;
   const link = `${location.origin}${location.pathname}#/room/${room.code}`;
-  const full = room.seats.every((s) => s.kind !== 'empty');
+  const game = GAMES[room.game];
+  const filled = room.seats.filter((s) => s.kind !== 'empty').length;
+  const canStart = filled >= game.minToStart;
+  const needsFull = game.minToStart >= game.seats;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(link);
@@ -80,7 +97,7 @@ function Lobby({ room, myId, onLeave }: { room: RoomInfo; myId: number; onLeave:
   return (
     <div className="lobby">
       <div className="lobby-head">
-        <div className="eyebrow">Private table · Tongits</div>
+        <div className="eyebrow">Private table · {game.name}</div>
         <h1>
           Table <span className="code-big">{room.code}</span>
         </h1>
@@ -95,7 +112,7 @@ function Lobby({ room, myId, onLeave }: { room: RoomInfo; myId: number; onLeave:
         </div>
       </div>
 
-      <div className="seats">
+      <div className={`seats seats-${room.seats.length}`}>
         {room.seats.map((s, i) => (
           <div key={i} className={`seat-card ${s.kind}`}>
             <div className="seat-num">Seat {i + 1}</div>
@@ -130,9 +147,17 @@ function Lobby({ room, myId, onLeave }: { room: RoomInfo; myId: number; onLeave:
 
       <div className="lobby-foot">
         {isHost ? (
-          <button className="btn gold big" disabled={!full} onClick={() => send({ t: 'start' })}>
-            {full ? 'Shuffle up and deal' : 'Fill every seat to start'}
-          </button>
+          <>
+            <button className="btn gold big" disabled={!canStart} onClick={() => send({ t: 'start' })}>
+              {canStart ? 'Shuffle up and deal' : needsFull ? 'Fill every seat to start' : 'Waiting for players'}
+            </button>
+            {!needsFull && (
+              <p className="muted">
+                Deal whenever you’re ready. Anyone who joins later sits in an open seat and is dealt in from the next
+                hand.
+              </p>
+            )}
+          </>
         ) : (
           <p className="muted">Waiting for the host to start…</p>
         )}

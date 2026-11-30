@@ -1,8 +1,9 @@
 # Cardhub
 
-A classy-casino card room for the browser. **Tongits** is playable now; Pusoy, Lucky 9, Blackjack and Texas Hold'em are next.
+A classy-casino card room for the browser. **Tongits** is playable now. **Blackjack** is in progress on the `blackjack` branch (incomplete: still being tested). Pusoy, Lucky 9 and Texas Hold'em are next.
 
 - Play against house bots (easy, normal, sharp) or with friends using a 5-letter room code
+- Blackjack (work in progress) seats 1–5 players against the dealer; deal alone and let friends sit down between hands
 - The server is authoritative: your browser only ever receives your own hand
 - Guest play out of the box; save progress with an account to appear on the leaderboard
 - Profiles with per-game stats, emotes, a turn clock for multiplayer, and reconnecting to your seat

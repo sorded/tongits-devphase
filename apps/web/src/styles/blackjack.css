@@ -1,0 +1,210 @@
+/* ── Blackjack table ── */
+
+.stage.bj .felt::before {
+  display: none;
+}
+
+/* felt printing, like a casino layout */
+.bj-felt-text {
+  position: absolute;
+  left: 50%;
+  top: 318px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.bj-pays {
+  font-family: var(--display);
+  font-style: italic;
+  font-size: 40px;
+  letter-spacing: 0.06em;
+  color: rgb(248 216 146 / 0.16);
+  font-variation-settings: 'opsz' 144, 'SOFT' 100, 'WONK' 1;
+}
+.bj-rules {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: rgb(248 216 146 / 0.18);
+  padding-top: 8px;
+  border-top: 1.5px solid rgb(248 216 146 / 0.12);
+}
+
+.bj-dealer-label {
+  position: absolute;
+  z-index: 700;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgb(248 216 146 / 0.7);
+  white-space: nowrap;
+}
+
+/* a hand's total, and how it ended */
+.bj-total {
+  position: absolute;
+  z-index: 690;
+  transform: translate(-50%, -100%);
+  padding: 3px 11px;
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--ivory);
+  background: rgb(10 7 5 / 0.72);
+  border: 1px solid rgb(248 216 146 / 0.22);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+}
+.bj-dealer-label .bj-total {
+  position: static;
+  transform: none;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  font-size: 14px;
+}
+.bj-total.bust,
+.bj-total.res-bust,
+.bj-total.res-lose {
+  color: #ffd3d9;
+  background: rgb(120 20 36 / 0.85);
+  border-color: rgb(255 90 110 / 0.6);
+}
+.bj-total.bj,
+.bj-total.res-blackjack {
+  color: #2a1a07;
+  background: var(--gold-2);
+  border-color: var(--gold);
+}
+.bj-total.res-win {
+  color: #062a1b;
+  background: var(--pos);
+  border-color: rgb(111 227 165 / 0.9);
+}
+.bj-total.res-push,
+.bj-total.res-surrender {
+  color: var(--ivory);
+  background: rgb(60 52 44 / 0.9);
+}
+
+/* the hand being played */
+.bj-active {
+  position: absolute;
+  z-index: 390;
+  border-radius: 12px;
+  border: 2px solid var(--gold-2);
+  pointer-events: none;
+  animation: glow-gold 1.3s ease-in-out infinite;
+}
+
+/* doubled hand */
+.bj-chip {
+  position: absolute;
+  z-index: 680;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 900;
+  color: #2a1a07;
+  background: radial-gradient(circle at 35% 30%, var(--gold-2), var(--gold) 60%, var(--gold-deep));
+  border: 3px dashed rgb(255 255 255 / 0.55);
+  box-shadow: 0 4px 10px rgb(0 0 0 / 0.45);
+  pointer-events: none;
+}
+
+/* seats */
+.plate.bj-plate {
+  width: 236px;
+  padding: 8px 12px 8px 8px;
+}
+.plate.bj-plate.me {
+  width: 280px;
+}
+.bj-delta {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 15px;
+}
+.bj-delta.pos {
+  color: var(--pos);
+}
+.bj-delta.neg {
+  color: var(--neg);
+}
+.bj-open-seat {
+  position: absolute;
+  z-index: 700;
+  transform: translate(-50%, -50%);
+  width: 210px;
+  min-height: 62px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 16px;
+  border: 1.5px dashed rgb(248 216 146 / 0.28);
+  background: rgb(0 0 0 / 0.18);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgb(248 216 146 / 0.45);
+}
+
+/* your moves */
+.bj-actions {
+  position: absolute;
+  left: 50%;
+  top: 692px;
+  z-index: 700;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  min-height: 52px;
+  white-space: nowrap;
+  border-radius: 16px;
+  background: rgb(14 10 8 / 0.72);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 10px 26px rgb(0 0 0 / 0.4);
+}
+.bj-actions .btn {
+  gap: 8px;
+}
+.bj-actions .btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.bj-actions kbd {
+  font-family: var(--body);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  opacity: 0.55;
+}
+.bj-prompt {
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}

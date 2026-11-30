@@ -2,13 +2,15 @@ import { createRng, randomSeed } from '@cardhub/engine';
 import {
   type ClientMsg,
   EMOTES,
+  GAMES,
   type PublicUser,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   type ServerMsg,
+  isGameId,
 } from '@cardhub/protocol';
 import type { RoundRecord } from './accounts.js';
-import { Room, RoomError, SEATS } from './room.js';
+import { Room, RoomError } from './room.js';
 
 export interface Conn {
   user: PublicUser;
@@ -136,15 +138,18 @@ export class Hub {
         return conn.send({ t: 'pong' });
 
       case 'createRoom': {
-        if (msg.game !== 'tongits') throw new RoomError('That game is not available yet.');
-        const bots = Array.isArray(msg.bots) ? msg.bots.slice(0, SEATS - 1) : [];
+        if (!isGameId(msg.game)) throw new RoomError('That game is not available yet.');
+        const rules = GAMES[msg.game];
+        const quick = Array.isArray(msg.bots);
+        const bots = quick ? msg.bots!.slice(0, rules.seats - 1) : [];
         if (!bots.every((b) => LEVELS.has(b))) throw new RoomError('Unknown bot level.');
         if (room) this.leave(user.id);
-        const fresh = new Room(this.newCode(), user, this.deps());
+        const fresh = new Room(this.newCode(), user, this.deps(), msg.game);
         this.rooms.set(fresh.code, fresh);
         this.userRoom.set(user.id, fresh.code);
         bots.forEach((level, i) => fresh.addBot(user.id, i + 1, level));
-        if (bots.length === SEATS - 1) fresh.start(user.id);
+        // Quick play deals at once when the bots fill enough seats.
+        if (quick && 1 + bots.length >= rules.minToStart) fresh.start(user.id);
         else fresh.update([]);
         return;
       }

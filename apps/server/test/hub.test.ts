@@ -1,4 +1,12 @@
-import { type BotLevel, type TongitsView, chooseTongitsMove, createRng, timeoutMove } from '@cardhub/engine';
+import {
+  type BlackjackView,
+  type BotLevel,
+  type TongitsState,
+  type TongitsView,
+  chooseTongitsMove,
+  createRng,
+  timeoutMove,
+} from '@cardhub/engine';
 import type { ClientMsg, RoomInfo, ServerMsg } from '@cardhub/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Accounts } from '../src/accounts.js';
@@ -27,7 +35,10 @@ class FakeClient {
     return this.last('room')!.room;
   }
   view(): TongitsView {
-    return this.last('game')!.view;
+    return this.last('game')!.view as TongitsView;
+  }
+  bjView(): BlackjackView {
+    return this.last('game')!.view as BlackjackView;
   }
   errors() {
     return this.inbox.filter((m) => m.t === 'error').map((m) => (m as { message: string }).message);
@@ -176,7 +187,7 @@ describe('multiplayer room', () => {
     const { hub, a, code, seat } = humansTurn();
     const room = hub.rooms.get(code)!;
     // Stage a showdown: the bot calls Draw and this human must answer.
-    const s = structuredClone(room.state!);
+    const s = structuredClone(room.state as TongitsState);
     s.players.forEach((p) => (p.exposed = true));
     s.phase = 'fight';
     s.fight = { caller: 2, pending: [seat], challengers: [], folded: [] };
@@ -224,6 +235,94 @@ describe('multiplayer room', () => {
     a.say({ t: 'joinRoom', code: 'ZZZZZ' });
     a.say({ t: 'move', move: { type: 'drawStock' } });
     expect(a.errors()).toEqual(['Malformed message.', 'No table with code ZZZZZ.', 'No round is in progress.']);
+  });
+});
+
+describe('blackjack tables', () => {
+  /** Stand (and decline insurance) whenever it's this player's move. Returns true if they moved. */
+  function standIfMyMove(c: FakeClient) {
+    const v = c.bjView();
+    if (v.moves.includes('insurance')) c.say({ t: 'move', move: { type: 'insurance', take: false } });
+    else if (v.moves.includes('stand')) c.say({ t: 'move', move: { type: 'stand' } });
+    else return false;
+    return true;
+  }
+  function playOut(...clients: FakeClient[]) {
+    for (let i = 0; i < 500 && clients[0]!.room().status === 'playing'; i++) {
+      if (!clients.some(standIfMyMove)) vi.advanceTimersByTime(5);
+    }
+  }
+
+  it('quick game deals you in alone, with no clock and no stats', () => {
+    const hub = makeHub();
+    const me = new FakeClient(hub, 1, 'Ana');
+    me.say({ t: 'createRoom', game: 'blackjack', bots: [] });
+    const room = me.room();
+    expect(room.game).toBe('blackjack');
+    expect(room.seats).toHaveLength(5);
+    expect(room.you).toBe(0);
+    expect(room.status).not.toBe('lobby');
+    expect(room.deadline).toBeNull();
+    const v = me.bjView();
+    expect(v.players[0]!.hands[0]!.cards).toHaveLength(2);
+    expect(v.players.slice(1)).toEqual([null, null, null, null]);
+
+    playOut(me);
+    expect(me.errors()).toEqual([]);
+    expect(me.room().status).toBe('roundOver');
+    expect(me.room().scores[0]).toBe(me.bjView().result!.deltas[0]);
+    expect(rounds).toHaveLength(0);
+
+    me.say({ t: 'ready' });
+    expect(me.room().round).toBe(2);
+    expect(me.bjView().handNumber).toBe(2);
+  });
+
+  it('starts with one player, and seats people who arrive mid-hand from the next hand', () => {
+    const hub = makeHub();
+    const a = new FakeClient(hub, 1, 'Ana');
+    const b = new FakeClient(hub, 2, 'Ben');
+    a.say({ t: 'createRoom', game: 'blackjack' });
+    expect(a.room().status).toBe('lobby');
+    a.say({ t: 'start' });
+    expect(a.errors()).toEqual([]);
+
+    b.say({ t: 'joinRoom', code: a.room().code });
+    expect(b.room().you).toBe(1);
+    expect(b.bjView().players[1]).toBeNull(); // watching this hand from their seat
+    expect(b.errors()).toEqual([]);
+
+    playOut(a);
+    a.say({ t: 'ready' });
+    expect(a.room().status).toBe('roundOver'); // waiting on Ben
+    b.say({ t: 'ready' });
+    expect(a.room().round).toBe(2);
+    expect(b.bjView().players[1]).not.toBeNull();
+    // Two people at the table: the clock runs.
+    if (a.room().status === 'playing') expect(a.room().deadline).not.toBeNull();
+  });
+
+  it('lets the host add a bot mid-session, and a leaver just frees the seat', () => {
+    const hub = makeHub();
+    const a = new FakeClient(hub, 1, 'Ana');
+    const b = new FakeClient(hub, 2, 'Ben');
+    a.say({ t: 'createRoom', game: 'blackjack' });
+    b.say({ t: 'joinRoom', code: a.room().code });
+    a.say({ t: 'start' });
+    a.say({ t: 'addBot', seat: 3, level: 'sharp' });
+    expect(a.errors()).toEqual([]);
+    expect(a.room().seats[3]).toMatchObject({ kind: 'bot' });
+
+    b.say({ t: 'leaveRoom' });
+    expect(a.room().seats[1]).toEqual({ kind: 'empty' });
+    playOut(a);
+    expect(a.room().status).toBe('roundOver');
+    expect(a.errors()).toEqual([]);
+
+    a.say({ t: 'ready' });
+    const v = a.bjView();
+    expect(v.players[1]).toBeNull();
+    expect(v.players[3]).not.toBeNull(); // the bot is dealt in now
   });
 });
 

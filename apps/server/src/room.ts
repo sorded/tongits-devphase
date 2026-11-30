@@ -1,22 +1,20 @@
+import { type BotLevel, createRng, randomSeed } from '@cardhub/engine';
 import {
-  type BotLevel,
-  type TongitsEvent,
-  type TongitsMove,
-  type TongitsState,
-  Tongits,
-  chooseTongitsMove,
-  createRng,
-  timeoutMove,
-  randomSeed,
-} from '@cardhub/engine';
-import type { Emote, RoomInfo, SeatInfo, ServerMsg } from '@cardhub/protocol';
+  type Emote,
+  GAMES,
+  type GameId,
+  type GameInfo,
+  type GameMove,
+  type RoomInfo,
+  type SeatInfo,
+  type ServerMsg,
+} from '@cardhub/protocol';
 import type { RoundRecord } from './accounts.js';
+import { GAME_DEFS, type GameDef } from './games.js';
 
-export const SEATS = 3;
-/** A human's whole turn (draw + melds + discard) in multiplayer. */
-export const TURN_MS = 30_000;
-/** Answering someone's Draw call. */
-export const FIGHT_MS = 20_000;
+export { FIGHT_MS, TURN_MS } from './games.js';
+/** Tongits' table size, kept for older callers. */
+export const SEATS = GAMES.tongits.seats;
 
 const BOT_NAMES = [
   'The Baron', 'Duchess', 'Old Vic', 'Lady Luck', 'Mister Spade', 'Countess', 'Big Tito', 'Aling Nena',
@@ -40,19 +38,20 @@ export interface RoomDeps {
 export class RoomError extends Error {}
 
 export class Room {
-  readonly game = 'tongits' as const;
+  readonly rules: GameInfo;
+  private readonly def: GameDef;
   hostId: number;
-  slots: Slot[] = Array.from({ length: SEATS }, () => ({ kind: 'empty' }));
+  slots: Slot[];
   spectators = new Set<number>();
   status: RoomInfo['status'] = 'lobby';
-  state: TongitsState | null = null;
-  scores: number[] = new Array(SEATS).fill(0);
+  state: unknown = null;
+  scores: number[];
   round = 0;
   dealer = 0;
-  ready: boolean[] = new Array(SEATS).fill(false);
+  ready: boolean[];
   deadline: number | null = null;
   clockMs: number | null = null;
-  /** Identifies whose clock is running so a draw→play step inside one turn keeps the same deadline. */
+  /** Identifies whose clock is running so several steps inside one turn keep the same deadline. */
   private clockKey: string | null = null;
   private timer: NodeJS.Timeout | null = null;
   private rand = createRng(randomSeed());
@@ -63,7 +62,14 @@ export class Room {
     readonly code: string,
     host: { id: number; name: string },
     private readonly deps: RoomDeps,
+    readonly game: GameId = 'tongits',
   ) {
+    this.rules = GAMES[game];
+    this.def = GAME_DEFS[game];
+    const n = this.rules.seats;
+    this.slots = Array.from({ length: n }, () => ({ kind: 'empty' }));
+    this.scores = new Array(n).fill(0);
+    this.ready = new Array(n).fill(false);
     this.hostId = host.id;
     this.slots[0] = { kind: 'human', userId: host.id, name: host.name, away: false };
   }
@@ -79,7 +85,10 @@ export class Room {
     return this.slots.flatMap((s) => (s.kind === 'human' ? [s.userId] : []));
   }
 
-  /** Sit down if there's room in the lobby, otherwise watch. Rejoining reclaims your seat. */
+  /**
+   * Sit down if there's an empty seat (in the lobby, or any time at games that
+   * deal newcomers in from the next round), otherwise watch. Rejoining reclaims your seat.
+   */
   join(user: { id: number; name: string }) {
     const seat = this.seatOf(user.id);
     if (seat !== null) {
@@ -88,8 +97,12 @@ export class Room {
       slot.away = false;
     } else {
       const empty = this.slots.findIndex((s) => s.kind === 'empty');
-      if (this.status === 'lobby' && empty >= 0) {
+      if (empty >= 0 && (this.status === 'lobby' || this.rules.joinBetweenRounds)) {
+        this.spectators.delete(user.id);
         this.slots[empty] = { kind: 'human', userId: user.id, name: user.name, away: false };
+        // A fresh player starts from zero, not from whoever sat there before.
+        this.scores[empty] = 0;
+        this.ready[empty] = false;
       } else {
         this.spectators.add(user.id);
       }
@@ -98,14 +111,16 @@ export class Room {
     this.update([]);
   }
 
-  /** Leaving mid-game hands your seat to a bot so the others can finish. */
+  /** Leaving mid-game hands your seat to a bot (or just empties it, where the game allows). */
   leave(userId: number) {
     this.spectators.delete(userId);
     const seat = this.seatOf(userId);
     if (seat !== null) {
       const slot = this.slots[seat] as Extract<Slot, { kind: 'human' }>;
       this.slots[seat] =
-        this.status === 'lobby' ? { kind: 'empty' } : { kind: 'bot', name: `${slot.name} (bot)`, level: 'normal' };
+        this.status === 'lobby' || !this.rules.leaverBecomesBot
+          ? { kind: 'empty' }
+          : { kind: 'bot', name: `${slot.name} (bot)`, level: 'normal' };
       this.ready[seat] = true;
     }
     if (this.hostId === userId) {
@@ -146,20 +161,27 @@ export class Room {
     if (userId !== this.hostId) throw new RoomError('Only the host can do that.');
   }
 
+  /** Seats can be changed in the lobby, or between rounds at games that deal newcomers in. */
+  private assertSeatsOpen() {
+    if (this.status !== 'lobby' && !this.rules.joinBetweenRounds) throw new RoomError('The game has already started.');
+  }
+
   addBot(userId: number, seat: number, level: BotLevel) {
     this.assertHost(userId);
-    if (this.status !== 'lobby') throw new RoomError('The game has already started.');
+    this.assertSeatsOpen();
     if (this.slots[seat]?.kind !== 'empty') throw new RoomError('That seat is taken.');
     const used = new Set(this.slots.map((s) => (s.kind === 'bot' ? s.name : '')));
     const free = BOT_NAMES.filter((n) => !used.has(n));
     const name = free[Math.floor(this.rand() * free.length)] ?? 'Bot';
     this.slots[seat] = { kind: 'bot', name, level };
+    this.scores[seat] = 0;
+    this.ready[seat] = true;
     this.update([]);
   }
 
   clearSeat(userId: number, seat: number) {
     this.assertHost(userId);
-    if (this.status !== 'lobby') throw new RoomError('The game has already started.');
+    this.assertSeatsOpen();
     const slot = this.slots[seat];
     if (!slot || slot.kind === 'empty') return;
     if (slot.kind === 'human') {
@@ -167,37 +189,55 @@ export class Room {
       this.spectators.add(slot.userId);
     }
     this.slots[seat] = { kind: 'empty' };
+    this.ready[seat] = true;
     this.update([]);
+    this.maybeAdvanceRound();
   }
 
   start(userId: number) {
     this.assertHost(userId);
     if (this.status !== 'lobby') throw new RoomError('The game has already started.');
-    if (this.slots.some((s) => s.kind === 'empty')) throw new RoomError('Fill every seat first (invite a friend or add a bot).');
-    this.dealer = Math.floor(this.rand() * SEATS);
+    const filled = this.slots.filter((s) => s.kind !== 'empty').length;
+    if (filled < this.rules.minToStart) {
+      throw new RoomError(
+        this.rules.minToStart >= this.rules.seats
+          ? 'Fill every seat first (invite a friend or add a bot).'
+          : `You need at least ${this.rules.minToStart} players to start.`,
+      );
+    }
+    this.dealer = Math.floor(this.rand() * this.rules.seats);
     this.startRound();
   }
 
+  /** Seats dealt into the next round. */
+  private activeSeats(): number[] {
+    return this.slots.flatMap((s, seat) => {
+      if (s.kind === 'empty') return [];
+      if (!this.def.dealOnlyPresent || s.kind === 'bot') return [seat];
+      return !s.away && this.deps.isConnected(s.userId) ? [seat] : [];
+    });
+  }
+
   private startRound() {
+    const active = this.activeSeats();
+    if (this.def.dealOnlyPresent && active.length === 0) return;
     this.round++;
-    this.state = Tongits.setup({ seed: randomSeed(), numPlayers: SEATS, dealer: this.dealer });
+    const { state, events } = this.def.newRound({ seed: randomSeed(), active, dealer: this.dealer, prev: this.state });
+    this.state = state;
     this.status = 'playing';
-    this.ready = new Array(SEATS).fill(false);
-    const deal: TongitsEvent = {
-      type: 'deal',
-      dealer: this.dealer,
-      handSizes: this.state.players.map((p) => p.hand.length),
-    };
-    this.update([deal]);
+    this.ready = new Array(this.rules.seats).fill(false);
+    // Some deals settle at once (a dealer blackjack, say).
+    if (this.def.module.isOver(state)) this.finishRound();
+    this.update(events);
   }
 
   // ───────────────────────────── play ─────────────────────────────
 
-  move(userId: number, move: TongitsMove) {
+  move(userId: number, move: GameMove) {
     const seat = this.seatOf(userId);
     if (seat === null) throw new RoomError('You are not seated in this game.');
     if (this.status !== 'playing' || !this.state) throw new RoomError('No round is in progress.');
-    const err = Tongits.validate(this.state, seat, move);
+    const err = this.def.module.validate(this.state, seat, move);
     if (err) throw new RoomError(err);
     this.touch(userId);
     this.applyMove(seat, move);
@@ -217,33 +257,25 @@ export class Room {
     this.broadcast({ t: 'emote', seat, emote });
   }
 
-  private applyMove(seat: number, move: TongitsMove) {
-    const { state, events } = Tongits.apply(this.state!, seat, move);
+  private applyMove(seat: number, move: unknown) {
+    const { state, events } = this.def.module.apply(this.state, seat, move);
     this.state = state;
-    if (state.phase === 'over' && state.result) this.finishRound();
+    if (this.def.module.isOver(state)) this.finishRound();
     this.update(events);
     this.maybeAdvanceRound();
   }
 
   private finishRound() {
-    const result = this.state!.result!;
+    const out = this.def.outcome(this.state);
+    if (!out) return;
     this.status = 'roundOver';
-    result.deltas.forEach((d, seat) => (this.scores[seat]! += d));
-    // The winner deals the next round.
-    this.dealer = result.winner;
+    out.deltas.forEach((d, seat) => (this.scores[seat]! += d));
+    this.dealer = out.nextDealer;
     this.ready = this.slots.map((s) => this.autoReady(s));
     this.slots.forEach((slot, seat) => {
-      if (slot.kind !== 'human') return;
-      const won = result.winner === seat;
-      this.deps.recordRound({
-        userId: slot.userId,
-        game: this.game,
-        won,
-        tongits: won && result.reason === 'tongits',
-        fightWon: won && result.reason === 'fight',
-        burned: result.burned[seat]!,
-        delta: result.deltas[seat]!,
-      });
+      const record = out.records[seat];
+      if (slot.kind !== 'human' || !record) return;
+      this.deps.recordRound({ userId: slot.userId, game: this.game, ...record, delta: out.deltas[seat]! });
     });
   }
 
@@ -269,16 +301,23 @@ export class Room {
       this.clockKey = null;
       return;
     }
-    const seat = Tongits.actors(this.state)[0];
+    const seat = this.def.module.actors(this.state)[0];
     if (seat === undefined) return;
     const slot = this.slots[seat]!;
-    const fighting = this.state.phase === 'fight';
+    const clock = this.def.clock(this.state, seat);
 
+    if (slot.kind === 'empty') {
+      // They left mid-hand: finish their hand the quiet way.
+      this.deadline = null;
+      this.clockKey = null;
+      this.timer = setTimeout(() => this.timeOut(seat), this.deps.botDelay('move'));
+      return;
+    }
     if (slot.kind !== 'human' || slot.away) {
       this.deadline = null;
       this.clockKey = null;
       const level: BotLevel = slot.kind === 'bot' ? slot.level : 'normal';
-      this.timer = setTimeout(() => this.autoPlay(seat, level), this.deps.botDelay(fighting ? 'fight' : 'move'));
+      this.timer = setTimeout(() => this.autoPlay(seat, level), this.deps.botDelay(clock.pace));
       return;
     }
 
@@ -287,33 +326,33 @@ export class Room {
       this.deadline = null;
       return;
     }
-    const key = fighting ? `fight:${seat}` : `turn:${this.state.turnNumber}`;
-    if (key !== this.clockKey || this.deadline === null) {
-      this.clockKey = key;
-      this.clockMs = fighting ? FIGHT_MS : TURN_MS;
+    if (clock.key !== this.clockKey || this.deadline === null) {
+      this.clockKey = clock.key;
+      this.clockMs = clock.ms;
       this.deadline = this.deps.now() + this.clockMs;
     }
     this.timer = setTimeout(() => this.timeOut(seat), Math.max(0, this.deadline - this.deps.now()));
   }
 
   /**
-   * The clock ran out: finish the turn for them (draw if needed, then discard
-   * the most expensive loose card), or fold if they were answering a Draw call.
-   * They stay in control of their next turn.
+   * The clock ran out: the house finishes the turn for them (Tongits: draw if
+   * needed, then discard the most expensive loose card, or fold a Draw call;
+   * Blackjack: stand). They stay in control of their next turn.
    */
   private timeOut(seat: number) {
     this.timer = null;
     if (this.status !== 'playing' || !this.state) return;
-    const events: TongitsEvent[] = [];
+    const m = this.def.module;
+    const events: unknown[] = [];
     for (let step = 0; step < 3; step++) {
-      if (this.state.phase === 'over' || Tongits.actors(this.state)[0] !== seat) break;
-      let move = timeoutMove(Tongits.viewFor(this.state, seat));
-      if (Tongits.validate(this.state, seat, move)) move = this.fallbackMove(seat);
-      const r = Tongits.apply(this.state, seat, move);
+      if (m.isOver(this.state) || m.actors(this.state)[0] !== seat) break;
+      let move = this.def.timeoutMove(m.viewFor(this.state, seat));
+      if (m.validate(this.state, seat, move)) move = this.fallbackMove(seat);
+      const r = m.apply(this.state, seat, move);
       this.state = r.state;
       events.push(...r.events);
     }
-    if (this.state.phase === 'over' && this.state.result) this.finishRound();
+    if (m.isOver(this.state)) this.finishRound();
     this.update(events);
     this.maybeAdvanceRound();
   }
@@ -321,16 +360,16 @@ export class Room {
   private autoPlay(seat: number, level: BotLevel) {
     this.timer = null;
     if (this.status !== 'playing' || !this.state) return;
-    if (Tongits.actors(this.state)[0] !== seat) return;
-    const view = Tongits.viewFor(this.state, seat);
-    let move = chooseTongitsMove(view, level, this.rand);
-    if (Tongits.validate(this.state, seat, move)) move = this.fallbackMove(seat);
+    const m = this.def.module;
+    if (m.actors(this.state)[0] !== seat) return;
+    let move = this.def.botMove(m.viewFor(this.state, seat), level, this.rand);
+    if (m.validate(this.state, seat, move)) move = this.fallbackMove(seat);
     this.applyMove(seat, move);
   }
 
   /** Bots should never pick an illegal move, but never let one stall a table. */
-  private fallbackMove(seat: number): TongitsMove {
-    return timeoutMove(Tongits.viewFor(this.state!, seat));
+  private fallbackMove(seat: number): unknown {
+    return this.def.timeoutMove(this.def.module.viewFor(this.state, seat));
   }
 
   // ───────────────────────────── broadcasting ─────────────────────────────
@@ -364,21 +403,22 @@ export class Room {
   }
 
   /** Re-run the clock, then push room info and each player's private view. */
-  update(events: TongitsEvent[]) {
+  update(events: unknown[]) {
     this.schedule();
     for (const id of this.audience()) this.sendTo(id, events);
   }
 
   /** Full refresh for one user (e.g. a reconnecting tab). */
-  sendTo(userId: number, events: TongitsEvent[] = []) {
+  sendTo(userId: number, events: unknown[] = []) {
     this.deps.send(userId, { t: 'room', room: this.info(userId) });
     if (!this.state) return;
     const seat = this.seatOf(userId);
+    const m = this.def.module;
     this.deps.send(userId, {
       t: 'game',
-      view: Tongits.viewFor(this.state, seat),
-      events: events.map((e) => Tongits.redactEvent(e, seat)),
-    });
+      view: m.viewFor(this.state, seat),
+      events: events.map((e) => m.redactEvent(e, seat)),
+    } as ServerMsg);
   }
 
   dispose() {
